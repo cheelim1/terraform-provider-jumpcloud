@@ -230,6 +230,12 @@ func resourceScimAttributeMappingCreate(d *schema.ResourceData, meta interface{}
 	for _, rule := range before {
 		existing[scimRuleString(rule, "id")] = true
 		if scimRuleString(rule, "destination") == destination {
+			// A connector default can't be imported or deleted by this resource, so the
+			// import-or-remove advice only fits a rule that was added by hand.
+			if boolOr(rule["default"], false) {
+				return fmt.Errorf("%s already has a mapping for %q (rule %s, source %q), which is one of the connector's own default mappings; this resource can neither import nor remove it. Change or remove it on the application's Provisioning tab instead",
+					idmsId, destination, scimRuleString(rule, "id"), scimRuleString(rule, "source"))
+			}
 			return fmt.Errorf("%s already has a mapping for %q (rule %s, source %q); remove it first, or import it with `terraform import <address> %s/%s`",
 				idmsId, destination, scimRuleString(rule, "id"), scimRuleString(rule, "source"), idmsId, scimRuleString(rule, "id"))
 		}

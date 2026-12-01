@@ -335,7 +335,33 @@ func TestScimAttributeMappingCreateRefusesWhenDestinationAlreadyMapped(t *testin
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `already has a mapping for "userName"`)
-	assert.Contains(t, err.Error(), "terraform import <address> idms1/r1")
+	// r1 is a connector default: import and delete both refuse it, so the error must
+	// point to the Provisioning tab instead of suggesting either.
+	assert.Contains(t, err.Error(), "connector's own default mapping")
+	assert.Contains(t, err.Error(), "Provisioning tab")
+	assert.NotContains(t, err.Error(), "terraform import")
+	assert.NotContains(t, err.Error(), "remove it first")
+	assert.Empty(t, fake.posts, "no write should be sent")
+	assert.Empty(t, d.Id())
+}
+
+// A non-default rule (one added by hand) can be imported or removed, so that advice stays.
+func TestScimAttributeMappingCreateRefusesWhenDestinationMappedByNonDefaultRule(t *testing.T) {
+	fake := newFakeIdms(t)
+	config, closeServer := fake.start()
+	defer closeServer()
+	fake.rules = append(fake.rules, map[string]interface{}{
+		"id": "x9", "source": testGroupAttrSrc, "destination": testDefaultRole, "sourceType": "PATH",
+		"default": false, "direction": "EXPORT", "appliedOn": []interface{}{"CREATE", "UPDATE"},
+	})
+
+	d := defaultRoleMapping(t)
+	err := resourceScimAttributeMappingCreate(d, config)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "already has a mapping for")
+	assert.Contains(t, err.Error(), "remove it first, or import it with `terraform import <address> idms1/x9`")
+	assert.NotContains(t, err.Error(), "Provisioning tab")
 	assert.Empty(t, fake.posts, "no write should be sent")
 	assert.Empty(t, d.Id())
 }

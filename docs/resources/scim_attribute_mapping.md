@@ -54,7 +54,7 @@ A mapping is imported by `<idms_id>/<rule_id>`. Rule ids are in the response to 
 
 ## Notes
 
-- A rule's `destination` must not already have a mapping: what the API does with two rules for one destination hasn't been observed, so creating one is refused. Remove the existing rule in the console first, or import it.
+- A rule's `destination` must not already have a mapping: what the API does with two rules for one destination hasn't been observed, so creating one is refused. If the existing rule was added by hand, remove it in the console first, or import it. If it is one of the connector's own default rules (`default: true` in the API), this resource can neither import nor remove it: change or remove it on the application's Provisioning tab instead.
 - Only the `USER` resource type has been exercised. A separate `USER_GROUP` rule type exists in the console and maps a group object, not a user attribute; it is not supported.
 - Creating mappings is serialized per `idms_id` within one Terraform run, so two mappings for the same application can't race past the duplicate-destination check. Separate runs are not coordinated.
 - A rule list that can't be trusted (no numeric `totalCount`, a malformed entry, or fewer rules than `totalCount`) is an error, never an empty or short list, so a bad response can't make a rule look deleted.
