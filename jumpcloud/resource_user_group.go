@@ -7,16 +7,18 @@ import (
 	"fmt"
 	jcapiv2 "github.com/TheJumpCloud/jcapi-go/v2"
 	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
 	"net/http"
 	"slices"
 )
 
 func resourceUserGroup() *schema.Resource {
 	return &schema.Resource{
-		Create: resourceUserGroupCreate,
-		Read:   resourceUserGroupRead,
-		Update: resourceUserGroupUpdate,
-		Delete: resourceUserGroupDelete,
+		Create:        resourceUserGroupCreate,
+		Read:          resourceUserGroupRead,
+		Update:        resourceUserGroupUpdate,
+		Delete:        resourceUserGroupDelete,
+		CustomizeDiff: userGroupCustomizeDiff,
 		Schema: map[string]*schema.Schema{
 			"name": {
 				Type:     schema.TypeString,
@@ -62,12 +64,85 @@ func resourceUserGroup() *schema.Resource {
 					"sambaEnabled, sudo) can't be used as custom attribute names.",
 				ValidateFunc: validateCustomAttributeKeys,
 			},
+			"membership_method": {
+				Type:     schema.TypeString,
+				Optional: true,
+				Computed: true,
+				ValidateFunc: validation.StringInSlice([]string{
+					membershipMethodStatic, membershipMethodDynamicAuto, membershipMethodDynamicReview,
+				}, false),
+				Description: "How membership is decided: `STATIC` (managed by hand, the " +
+					"default), `DYNAMIC_AUTOMATED` (JumpCloud applies `member_query` " +
+					"automatically) or `DYNAMIC_REVIEW_REQUIRED` (JumpCloud turns changes " +
+					"into suggestions an administrator must approve).",
+			},
+			"member_query": {
+				Type:     schema.TypeList,
+				Optional: true,
+				MaxItems: 1,
+				Description: "The rule that decides a dynamic group's members. Requires a " +
+					"dynamic `membership_method`.",
+				Elem: &schema.Resource{
+					Schema: map[string]*schema.Schema{
+						"match": {
+							Type:         schema.TypeString,
+							Optional:     true,
+							Default:      memberQueryMatchAll,
+							ValidateFunc: validation.StringInSlice([]string{memberQueryMatchAll, memberQueryMatchAny}, false),
+							Description: "`all` (the console's \"All\"): a user must satisfy every " +
+								"`filter`. `any`: satisfying one is enough.",
+						},
+						"filter": {
+							Type:     schema.TypeList,
+							Required: true,
+							MinItems: 1,
+							Elem: &schema.Resource{
+								Schema: map[string]*schema.Schema{
+									"field": {
+										Type:     schema.TypeString,
+										Required: true,
+										Description: "The user attribute, e.g. `user.user_department`, " +
+											"`user.user_job_title` or `user.email`.",
+									},
+									"operation": {
+										Type:         schema.TypeString,
+										Required:     true,
+										ValidateFunc: validation.StringInSlice(memberQueryOperators, false),
+										Description:  "The comparison, e.g. `equals`, `not_equals`, `contains`, `starts_with`.",
+									},
+									"value": {
+										Type:        schema.TypeString,
+										Required:    true,
+										Description: "The value to compare against. Case-sensitive.",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			"member_query_exemptions": {
+				Type:     schema.TypeSet,
+				Optional: true,
+				Computed: true,
+				Elem:     &schema.Schema{Type: schema.TypeString},
+				Description: "IDs of users to keep in (or out of) a dynamic group " +
+					"regardless of `member_query`.",
+			},
+			"member_suggestions_notify": {
+				Type:     schema.TypeBool,
+				Optional: true,
+				Computed: true,
+				Description: "Whether JumpCloud emails administrators about membership " +
+					"suggestions (`DYNAMIC_REVIEW_REQUIRED` groups).",
+			},
 			"members": {
 				Type:             schema.TypeList,
 				Optional:         true,
 				Computed:         true,
 				DiffSuppressFunc: EqualIgnoringOrder,
-				Description:      "This is a set of user emails associated with this group",
+				Description: "This is a set of user emails associated with this group. " +
+					"Can't be set on a dynamic group: its `member_query` decides.",
 				Elem: &schema.Schema{
 					Type: schema.TypeString,
 				},
@@ -97,7 +172,19 @@ func resourceUserGroupCreate(d *schema.ResourceData, m interface{}) error {
 		"name":       d.Get("name").(string),
 		"attributes": attrs,
 	}
-	group, err := jcWriteRaw(http.MethodPost, config.BasePath, config.DefaultHeader, "/usergroups", body)
+	if v, ok := d.GetOk("membership_method"); ok {
+		body["membershipMethod"] = v.(string)
+	}
+	if q := expandMemberQuery(d.Get("member_query").([]interface{})); q != nil {
+		body["memberQuery"] = q
+	}
+	if exemptions := d.Get("member_query_exemptions").(*schema.Set).List(); len(exemptions) > 0 {
+		body["memberQueryExemptions"] = expandExemptions(exemptions)
+	}
+	if v, ok := d.GetOkExists("member_suggestions_notify"); ok {
+		body["memberSuggestionsNotify"] = v.(bool)
+	}
+	group, err := jcWriteRaw(http.MethodPost, config.BasePath, userGroupHeaders(config.DefaultHeader), "/usergroups", body)
 	if err != nil {
 		return fmt.Errorf("error creating user group %s: %s", body["name"], err)
 	}
@@ -107,6 +194,12 @@ func resourceUserGroupCreate(d *schema.ResourceData, m interface{}) error {
 		return fmt.Errorf("user group %s was created but no id was returned: %+v", body["name"], group)
 	}
 	d.SetId(id)
+
+	// JumpCloud owns a dynamic group's membership; CustomizeDiff has already
+	// rejected configured members, so there is nothing to add.
+	if isDynamicMembershipMethod(d.Get("membership_method").(string)) {
+		return resourceUserGroupRead(d, m)
+	}
 
 	memberIds, err := userEmailsToIDs(config, d.Get("members").([]interface{}))
 	if err != nil {
@@ -155,6 +248,24 @@ func resourceUserGroupRead(d *schema.ResourceData, m interface{}) error {
 		return err
 	}
 
+	if err := d.Set("membership_method", stringField(group.Raw, "membershipMethod")); err != nil {
+		return err
+	}
+	memberQuery, err := flattenMemberQuery(mapField(group.Raw, "memberQuery"))
+	if err != nil {
+		return fmt.Errorf("user group %s: %w", d.Id(), err)
+	}
+	if err := d.Set("member_query", memberQuery); err != nil {
+		return err
+	}
+	if err := d.Set("member_query_exemptions", flattenExemptions(group.Raw["memberQueryExemptions"])); err != nil {
+		return err
+	}
+	notify, _ := group.Raw["memberSuggestionsNotify"].(bool)
+	if err := d.Set("member_suggestions_notify", notify); err != nil {
+		return err
+	}
+
 	client := jcapiv2.NewAPIClient(config)
 	memberIDs, err := getUserGroupMemberIDs(client, d.Id())
 	if err != nil {
@@ -179,7 +290,7 @@ func resourceUserGroupRead(d *schema.ResourceData, m interface{}) error {
 func userGroupReadHelper(config *jcapiv2.Configuration, id string) (ug *UserGroup,
 	ok bool, err error) {
 
-	raw, err := jcGetRaw(config.BasePath, config.DefaultHeader, "/usergroups/"+id)
+	raw, err := jcGetRaw(config.BasePath, userGroupHeaders(config.DefaultHeader), "/usergroups/"+id)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, false, nil
@@ -198,6 +309,7 @@ func userGroupReadHelper(config *jcapiv2.Configuration, id string) (ug *UserGrou
 	// The typed decode drops custom attributes, which jcapi-go's model doesn't
 	// know about; keep the untyped attributes object too.
 	ug.RawAttributes, _ = raw["attributes"].(map[string]interface{})
+	ug.Raw = raw
 	return ug, true, nil
 }
 
@@ -209,7 +321,8 @@ func resourceUserGroupUpdate(d *schema.ResourceData, m interface{}) error {
 	// clears any top-level field (e.g. description) or attributes key (e.g. a
 	// custom attribute) the request omits. So start from the group's full
 	// current state and change only the fields this resource manages.
-	body, err := jcGetRaw(config.BasePath, config.DefaultHeader, "/usergroups/"+d.Id())
+	headers := userGroupHeaders(config.DefaultHeader)
+	body, err := jcGetRaw(config.BasePath, headers, "/usergroups/"+d.Id())
 	if err != nil {
 		return fmt.Errorf("error reading user group %s before update: %s", d.Id(), err)
 	}
@@ -229,8 +342,33 @@ func resourceUserGroupUpdate(d *schema.ResourceData, m interface{}) error {
 	oldCustom, newCustom := d.GetChange("custom_attributes")
 	applyCustomAttributes(attrs, oldCustom.(map[string]interface{}), newCustom.(map[string]interface{}))
 
-	if _, err := jcWriteRaw(http.MethodPatch, config.BasePath, config.DefaultHeader, "/usergroups/"+d.Id(), body); err != nil {
+	// Only touch the dynamic fields the config changes, so a rule set in the
+	// console survives an update that doesn't manage it.
+	if d.HasChange("membership_method") {
+		if v, ok := d.GetOk("membership_method"); ok {
+			body["membershipMethod"] = v.(string)
+		}
+	}
+	if d.HasChange("member_query") {
+		if q := expandMemberQuery(d.Get("member_query").([]interface{})); q != nil {
+			body["memberQuery"] = q
+		} else {
+			delete(body, "memberQuery")
+		}
+	}
+	if d.HasChange("member_query_exemptions") {
+		body["memberQueryExemptions"] = expandExemptions(d.Get("member_query_exemptions").(*schema.Set).List())
+	}
+	if d.HasChange("member_suggestions_notify") {
+		body["memberSuggestionsNotify"] = d.Get("member_suggestions_notify").(bool)
+	}
+
+	if _, err := jcWriteRaw(http.MethodPatch, config.BasePath, headers, "/usergroups/"+d.Id(), body); err != nil {
 		return fmt.Errorf("error updating user group %s: %s", d.Id(), err)
+	}
+
+	if isDynamicMembershipMethod(d.Get("membership_method").(string)) {
+		return resourceUserGroupRead(d, m)
 	}
 
 	oldMemberIDs, err := getUserGroupMemberIDs(client, d.Id())
@@ -280,4 +418,43 @@ func resourceUserGroupDelete(d *schema.ResourceData, m interface{}) error {
 	}
 	d.SetId("")
 	return nil
+}
+
+// userGroupCustomizeDiff rejects configurations JumpCloud can't honour: a rule
+// without a dynamic method does nothing, and members on a dynamic group would
+// be undone by the rule on its next evaluation.
+func userGroupCustomizeDiff(d *schema.ResourceDiff, _ interface{}) error {
+	hasQuery := len(d.Get("member_query").([]interface{})) > 0
+
+	// Unknown only on create with no method configured: JumpCloud would pick
+	// STATIC, so a rule would be silently ignored.
+	if !d.NewValueKnown("membership_method") {
+		if hasQuery {
+			return fmt.Errorf("member_query requires membership_method to be %s or %s",
+				membershipMethodDynamicAuto, membershipMethodDynamicReview)
+		}
+		return nil
+	}
+
+	method := d.Get("membership_method").(string)
+	dynamic := isDynamicMembershipMethod(method)
+	if hasQuery && !dynamic {
+		return fmt.Errorf("member_query requires membership_method to be %s or %s",
+			membershipMethodDynamicAuto, membershipMethodDynamicReview)
+	}
+	if dynamic && d.HasChange("members") {
+		return fmt.Errorf("members can't be set on a dynamic group (membership_method = %s): "+
+			"its member_query decides who belongs; use member_query_exemptions to pin individual users", method)
+	}
+	return nil
+}
+
+func stringField(m map[string]interface{}, key string) string {
+	s, _ := m[key].(string)
+	return s
+}
+
+func mapField(m map[string]interface{}, key string) map[string]interface{} {
+	v, _ := m[key].(map[string]interface{})
+	return v
 }

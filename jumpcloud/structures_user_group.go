@@ -151,3 +151,149 @@ func applyCustomAttributes(attrs, oldCustom, newCustom map[string]interface{}) {
 		}
 	}
 }
+
+const (
+	membershipMethodStatic        = "STATIC"
+	membershipMethodDynamicAuto   = "DYNAMIC_AUTOMATED"
+	membershipMethodDynamicReview = "DYNAMIC_REVIEW_REQUIRED"
+	memberQueryMatchAll           = "all"
+	memberQueryMatchAny           = "any"
+	userGroupQueryDSLHeader       = "x-query-dsl"
+	userGroupQueryDSLVersion      = "v2"
+	memberQueryExemptionTypeUser  = "user"
+	memberQueryGroupOperationOr   = "or"
+)
+
+// memberQueryOperators are the leaf operators JumpCloud documents for dynamic
+// group rules. "and"/"or" are left out: the `match` argument expresses them.
+var memberQueryOperators = []string{
+	"equals", "not_equals", "equals_case_sensitive",
+	"contains", "not_contains",
+	"starts_with", "ends_with", "not_starts_with", "not_ends_with",
+	"is_empty", "is_null",
+	"greater_than", "less_than", "greater_than_or_equals", "less_than_or_equals",
+}
+
+func isDynamicMembershipMethod(m string) bool {
+	return m == membershipMethodDynamicAuto || m == membershipMethodDynamicReview
+}
+
+// userGroupHeaders returns a copy of the default headers asking JumpCloud for
+// the v2 query DSL, whose rules use "operation" and nested and/or groups.
+func userGroupHeaders(base map[string]string) map[string]string {
+	h := make(map[string]string, len(base)+1)
+	for k, v := range base {
+		h[k] = v
+	}
+	h[userGroupQueryDSLHeader] = userGroupQueryDSLVersion
+	return h
+}
+
+// expandMemberQuery builds the API's memberQuery from the member_query block.
+func expandMemberQuery(raw []interface{}) map[string]interface{} {
+	if len(raw) == 0 || raw[0] == nil {
+		return nil
+	}
+	block := raw[0].(map[string]interface{})
+
+	leaves := []interface{}{}
+	for _, f := range block["filter"].([]interface{}) {
+		fm := f.(map[string]interface{})
+		leaves = append(leaves, map[string]interface{}{
+			"field":     fm["field"].(string),
+			"operation": fm["operation"].(string),
+			"value":     fm["value"].(string),
+		})
+	}
+
+	filters := leaves
+	if block["match"].(string) == memberQueryMatchAny {
+		filters = []interface{}{map[string]interface{}{
+			"operation": memberQueryGroupOperationOr,
+			"filters":   leaves,
+		}}
+	}
+	return map[string]interface{}{"filters": filters}
+}
+
+// flattenMemberQuery is the inverse of expandMemberQuery. It accepts both the
+// v2 ("operation") and v1 ("operator") leaf spellings. A rule built in the
+// console's advanced builder can be shaped in ways the block can't express;
+// that is an error rather than a silent misread.
+func flattenMemberQuery(query map[string]interface{}) ([]interface{}, error) {
+	if query == nil {
+		return nil, nil
+	}
+	filters, _ := query["filters"].([]interface{})
+	if len(filters) == 0 {
+		return nil, nil
+	}
+
+	match := memberQueryMatchAll
+	if len(filters) == 1 {
+		if group, ok := filters[0].(map[string]interface{}); ok && group["operation"] == memberQueryGroupOperationOr {
+			inner, _ := group["filters"].([]interface{})
+			filters, match = inner, memberQueryMatchAny
+		}
+	}
+
+	out := make([]interface{}, 0, len(filters))
+	for _, f := range filters {
+		fm, ok := f.(map[string]interface{})
+		if !ok {
+			return nil, errUnsupportedMemberQuery
+		}
+		if _, nested := fm["filters"]; nested {
+			return nil, errUnsupportedMemberQuery
+		}
+		op, _ := fm["operation"].(string)
+		if op == "" {
+			op, _ = fm["operator"].(string)
+		}
+		field, _ := fm["field"].(string)
+		value, isString := fm["value"].(string)
+		if field == "" || op == "" || !isString {
+			return nil, errUnsupportedMemberQuery
+		}
+		out = append(out, map[string]interface{}{
+			"field":     field,
+			"operation": op,
+			"value":     value,
+		})
+	}
+
+	return []interface{}{map[string]interface{}{
+		"match":  match,
+		"filter": out,
+	}}, nil
+}
+
+var errUnsupportedMemberQuery = fmt.Errorf("the group's membership rule uses a shape " +
+	"that member_query can't represent (nested and/or groups, list or non-string values); " +
+	"manage this rule in the JumpCloud console")
+
+func expandExemptions(ids []interface{}) []interface{} {
+	out := make([]interface{}, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, map[string]interface{}{
+			"id":   id.(string),
+			"type": memberQueryExemptionTypeUser,
+		})
+	}
+	return out
+}
+
+func flattenExemptions(raw interface{}) []interface{} {
+	items, _ := raw.([]interface{})
+	out := []interface{}{}
+	for _, item := range items {
+		m, ok := item.(map[string]interface{})
+		if !ok || m["type"] != memberQueryExemptionTypeUser {
+			continue
+		}
+		if id, ok := m["id"].(string); ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}

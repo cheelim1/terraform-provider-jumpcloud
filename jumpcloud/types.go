@@ -17,4 +17,8 @@ type UserGroup struct {
 	// RawAttributes is the same attributes object, untyped, so custom
 	// attributes (plain keys jcapi-go's model doesn't know about) survive.
 	RawAttributes map[string]interface{} `json:"-"`
+
+	// Raw is the whole response, untyped, for the dynamic-membership fields
+	// (membershipMethod, memberQuery, ...) jcapi-go's model doesn't carry.
+	Raw map[string]interface{} `json:"-"`
 }

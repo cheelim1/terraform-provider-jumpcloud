@@ -5,6 +5,30 @@ resource "jumpcloud_user_group" "test_group" {
   }
 }
 
+# A dynamic group: JumpCloud keeps the membership in line with the rule.
+# match = "any" is the console's "Any" selector; the default, "all", requires
+# every filter to match.
+resource "jumpcloud_user_group" "london_engineers" {
+  name              = "london_engineers"
+  membership_method = "DYNAMIC_AUTOMATED"
+
+  member_query {
+    match = "all"
+
+    filter {
+      field     = "user.user_department"
+      operation = "equals"
+      value     = "Engineering"
+    }
+
+    filter {
+      field     = "user.user_location"
+      operation = "equals"
+      value     = "London"
+    }
+  }
+}
+
 resource "jumpcloud_user" "test_user1" {
   username   = "testuser1"
   firstname  = "test"
