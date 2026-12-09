@@ -180,6 +180,9 @@ func isDynamicMembershipMethod(m string) bool {
 
 // userGroupHeaders returns a copy of the default headers asking JumpCloud for
 // the v2 query DSL, whose rules use "operation" and nested and/or groups.
+// Writes need it: without it the API validates memberQuery against the v1
+// schema and rejects a v2 rule with "memberQuery.queryType is required".
+// Reads return the same object either way.
 func userGroupHeaders(base map[string]string) map[string]string {
 	h := make(map[string]string, len(base)+1)
 	for k, v := range base {

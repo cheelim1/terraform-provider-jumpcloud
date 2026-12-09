@@ -27,6 +27,9 @@ func userGroupTestServer(t *testing.T, group map[string]interface{}, got *map[st
 		case (r.Method == http.MethodPatch && r.URL.Path == "/usergroups/g1") ||
 			(r.Method == http.MethodPost && r.URL.Path == "/usergroups"):
 			require.NoError(t, json.NewDecoder(r.Body).Decode(got))
+			if rejectMissingQueryDSL(w, r, *got) {
+				return
+			}
 			// As live: PATCH without a name is refused.
 			if name, _ := (*got)["name"].(string); name == "" {
 				w.WriteHeader(http.StatusBadRequest)

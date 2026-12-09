@@ -59,6 +59,10 @@ func (f *fakeUserGroups) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
 
+	if (r.Method == http.MethodPost || r.Method == http.MethodPatch) && rejectMissingQueryDSL(w, r, body) {
+		return
+	}
+
 	switch {
 	case r.Method == http.MethodPost && path == "":
 		f.nextID++

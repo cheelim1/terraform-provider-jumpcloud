@@ -395,3 +395,82 @@ func TestResourceUserGroupReadUpperCaseOr(t *testing.T) {
 	require.NoError(t, resourceUserGroupRead(d, userGroupTestConfig(inner.URL)))
 	assert.Equal(t, "any", d.Get("member_query.0.match"))
 }
+
+const missingQueryDSLMessage = `{"message":"Bad Request: memberQuery.queryType is required"}`
+
+// rejectMissingQueryDSL models JumpCloud on a group write: without
+// `x-query-dsl: v2` the rule is validated against the v1 schema, which needs a
+// queryType. It reports whether it refused the request.
+func rejectMissingQueryDSL(w http.ResponseWriter, r *http.Request, body map[string]interface{}) bool {
+	q, ok := body["memberQuery"].(map[string]interface{})
+	if !ok || r.Header.Get("x-query-dsl") == "v2" {
+		return false
+	}
+	if _, hasType := q["queryType"]; hasType {
+		return false
+	}
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = w.Write([]byte(missingQueryDSLMessage))
+	return true
+}
+
+// The fakes refuse a rule written without the header, so any write path that
+// forgets it fails the lifecycle and unit tests; this pins the fake itself.
+func TestFakeRefusesRuleWithoutQueryDSL(t *testing.T) {
+	var got map[string]interface{}
+	server := userGroupTestServer(t, nil, &got)
+	defer server.Close()
+
+	rule := map[string]interface{}{"filters": []interface{}{
+		map[string]interface{}{"operation": "or", "filters": []interface{}{
+			map[string]interface{}{"field": "user.user_department", "operation": "equals", "value": "Sales"},
+		}},
+	}}
+	body := map[string]interface{}{"name": "x", "memberQuery": rule}
+	config := userGroupTestConfig(server.URL)
+
+	_, err := jcWriteRaw(http.MethodPost, config.BasePath, config.DefaultHeader, "/usergroups", body)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "memberQuery.queryType is required")
+
+	_, err = jcWriteRaw(http.MethodPost, config.BasePath, userGroupHeaders(config.DefaultHeader), "/usergroups", body)
+	require.NoError(t, err)
+}
+
+// Every group write -- create, a rule change, and the switch to STATIC -- must
+// carry the header. The fakes enforce it whenever a rule is in the body.
+func TestUserGroupWritesCarryQueryDSL(t *testing.T) {
+	t.Run("create", func(t *testing.T) {
+		var got map[string]interface{}
+		server := userGroupTestServer(t, nil, &got)
+		defer server.Close()
+		d := schema.TestResourceDataRaw(t, resourceUserGroup().Schema, dynamicGroupConfig("any"))
+		require.NoError(t, resourceUserGroupCreate(d, userGroupTestConfig(server.URL)))
+	})
+
+	existing := func() map[string]interface{} {
+		return map[string]interface{}{
+			"id":               "g1",
+			"name":             "eng",
+			"membershipMethod": "DYNAMIC_AUTOMATED",
+			"memberQuery": map[string]interface{}{"filters": []interface{}{
+				map[string]interface{}{"field": "user.user_department", "operation": "equals", "value": "Sales"},
+			}},
+			"attributes": map[string]interface{}{},
+		}
+	}
+	for name, cfg := range map[string]map[string]interface{}{
+		"change the rule":  dynamicGroupConfig("all"),
+		"switch to STATIC": {"name": "eng", "membership_method": "STATIC"},
+		"rename only":      {"name": "renamed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got map[string]interface{}
+			server := userGroupTestServer(t, existing(), &got)
+			defer server.Close()
+			d := schema.TestResourceDataRaw(t, resourceUserGroup().Schema, cfg)
+			d.SetId("g1")
+			require.NoError(t, resourceUserGroupUpdate(d, userGroupTestConfig(server.URL)))
+		})
+	}
+}
