@@ -229,9 +229,20 @@ func flattenMemberQuery(query map[string]interface{}) ([]interface{}, error) {
 		return nil, nil
 	}
 
+	// Groups created in the console long ago hold "field:$op:value" strings.
+	// The v2 header doesn't convert them on read, and their field names have no
+	// "user." prefix, so they can't be mapped onto a filter block reliably.
+	for _, f := range filters {
+		if _, isString := f.(string); isString {
+			return nil, errLegacyMemberQuery
+		}
+	}
+
+	// JumpCloud stores the group operation upper-cased ("OR") whatever case it
+	// was written in.
 	match := memberQueryMatchAll
 	if len(filters) == 1 {
-		if group, ok := filters[0].(map[string]interface{}); ok && group["operation"] == memberQueryGroupOperationOr {
+		if group, ok := filters[0].(map[string]interface{}); ok && isOrOperation(group["operation"]) {
 			inner, _ := group["filters"].([]interface{})
 			filters, match = inner, memberQueryMatchAny
 		}
@@ -267,6 +278,15 @@ func flattenMemberQuery(query map[string]interface{}) ([]interface{}, error) {
 		"filter": out,
 	}}, nil
 }
+
+func isOrOperation(op interface{}) bool {
+	s, _ := op.(string)
+	return strings.EqualFold(s, memberQueryGroupOperationOr)
+}
+
+var errLegacyMemberQuery = fmt.Errorf("the group's membership rule uses the legacy " +
+	"string form (\"field:$op:value\") that member_query can't represent; " +
+	"manage this rule in the JumpCloud console")
 
 var errUnsupportedMemberQuery = fmt.Errorf("the group's membership rule uses a shape " +
 	"that member_query can't represent (nested and/or groups, list or non-string values); " +

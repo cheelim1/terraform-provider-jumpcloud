@@ -95,7 +95,7 @@ Required:
 
 - Set `membership_method` to a `DYNAMIC_*` value and describe the rule in `member_query`.
 - `members` can't be set on a dynamic group, and `jumpcloud_user_group_membership` resources would be undone by the rule. Use `member_query_exemptions` to pin individual users.
-- A rule built in the console's advanced rule builder (nested and/or groups, list values) can't be expressed here. Reading such a group fails with an error; manage that rule in the console.
+- A rule built in the console's advanced rule builder (nested and/or groups, list values) can't be expressed here. The same goes for older console-built groups whose rule uses the legacy `field:$op:value` string form. Reading such a group fails with an error; manage that rule in the console.
 - JumpCloud applies rule changes within seconds, but it can take up to 24 hours, so `members` may lag behind a change.
 - Switching a dynamic group to `STATIC` keeps its current members and drops the rule.
 

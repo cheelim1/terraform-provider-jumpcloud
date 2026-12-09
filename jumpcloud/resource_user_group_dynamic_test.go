@@ -123,10 +123,11 @@ func TestFlattenMemberQuery(t *testing.T) {
 		want    []interface{}
 		wantErr bool
 	}{
-		"nil":      {in: nil},
-		"v2 and":   {in: map[string]interface{}{"filters": []interface{}{leaf("operation")}}, want: want("all")},
-		"v1 and":   {in: map[string]interface{}{"queryType": "FilterQuery", "filters": []interface{}{leaf("operator")}}, want: want("all")},
-		"or group": {in: map[string]interface{}{"filters": []interface{}{map[string]interface{}{"operation": "or", "filters": []interface{}{leaf("operation")}}}}, want: want("any")},
+		"nil":                             {in: nil},
+		"v2 and":                          {in: map[string]interface{}{"filters": []interface{}{leaf("operation")}}, want: want("all")},
+		"v1 and":                          {in: map[string]interface{}{"queryType": "FilterQuery", "filters": []interface{}{leaf("operator")}}, want: want("all")},
+		"OR group as JumpCloud stores it": {in: map[string]interface{}{"filters": []interface{}{map[string]interface{}{"operation": "OR", "filters": []interface{}{leaf("operation")}}}}, want: want("any")},
+		"or group":                        {in: map[string]interface{}{"filters": []interface{}{map[string]interface{}{"operation": "or", "filters": []interface{}{leaf("operation")}}}}, want: want("any")},
 		"or beside a leaf": {in: map[string]interface{}{"filters": []interface{}{
 			leaf("operation"),
 			map[string]interface{}{"operation": "or", "filters": []interface{}{leaf("operation")}},
@@ -210,7 +211,7 @@ func TestUserGroupDynamicLifecycle(t *testing.T) {
 			q, _ := g["memberQuery"].(map[string]interface{})
 			filters, _ := q["filters"].([]interface{})
 			if orGroup {
-				if len(filters) != 1 || filters[0].(map[string]interface{})["operation"] != "or" {
+				if len(filters) != 1 || !strings.EqualFold(fmt.Sprint(filters[0].(map[string]interface{})["operation"]), "or") {
 					return fmt.Errorf("want a single or group, got %v", filters)
 				}
 				filters = filters[0].(map[string]interface{})["filters"].([]interface{})
@@ -305,4 +306,92 @@ func TestResourceUserGroupReadRejectsUnsupportedRule(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "g1")
 	assert.Contains(t, err.Error(), "manage this rule in the JumpCloud console")
+}
+
+// upperCaseGroupOperations mimics JumpCloud, which stores a rule's group
+// operation upper-cased ("or" reads back as "OR") while leaf operations keep
+// the case they were written in.
+func upperCaseGroupOperations(g map[string]interface{}) {
+	q, ok := g["memberQuery"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	var walk func(filters []interface{})
+	walk = func(filters []interface{}) {
+		for _, f := range filters {
+			fm, ok := f.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if inner, nested := fm["filters"].([]interface{}); nested {
+				if op, ok := fm["operation"].(string); ok {
+					fm["operation"] = strings.ToUpper(op)
+				}
+				walk(inner)
+			}
+		}
+	}
+	filters, _ := q["filters"].([]interface{})
+	walk(filters)
+}
+
+// Groups created in the console long ago hold "field:$op:value" strings; Read
+// must name that form rather than blame nesting or list values.
+func TestFlattenMemberQueryLegacyStringForm(t *testing.T) {
+	_, err := flattenMemberQuery(map[string]interface{}{
+		"queryType": "Filter",
+		"filters":   []interface{}{"state:$eq:ACTIVATED"},
+	})
+	assert.ErrorIs(t, err, errLegacyMemberQuery)
+	assert.NotErrorIs(t, err, errUnsupportedMemberQuery)
+	assert.Contains(t, err.Error(), "legacy")
+}
+
+// JumpCloud refuses a PATCH without a name, so an update that only touches the
+// dynamic fields -- including a switch to STATIC -- must still send it.
+func TestResourceUserGroupUpdateAlwaysSendsName(t *testing.T) {
+	var got map[string]interface{}
+	inner := userGroupTestServer(t, map[string]interface{}{
+		"id":               "g1",
+		"name":             "eng",
+		"membershipMethod": "DYNAMIC_AUTOMATED",
+		"memberQuery": map[string]interface{}{"filters": []interface{}{
+			map[string]interface{}{"field": "user.user_department", "operation": "equals", "value": "Engineering"},
+		}},
+		"attributes": map[string]interface{}{},
+	}, &got)
+	defer inner.Close()
+
+	d := schema.TestResourceDataRaw(t, resourceUserGroup().Schema, map[string]interface{}{
+		"name":              "eng",
+		"membership_method": "STATIC",
+	})
+	d.SetId("g1")
+	require.NoError(t, resourceUserGroupUpdate(d, userGroupTestConfig(inner.URL)))
+
+	assert.Equal(t, "eng", got["name"], "PATCH must carry the name")
+	assert.Equal(t, "STATIC", got["membershipMethod"])
+}
+
+// A group whose rule JumpCloud stored with an upper-case "OR" must read back
+// as match = "any".
+func TestResourceUserGroupReadUpperCaseOr(t *testing.T) {
+	var got map[string]interface{}
+	inner := userGroupTestServer(t, map[string]interface{}{
+		"id":               "g1",
+		"name":             "any",
+		"membershipMethod": "DYNAMIC_AUTOMATED",
+		"memberQuery": map[string]interface{}{"filters": []interface{}{
+			map[string]interface{}{"operation": "OR", "filters": []interface{}{
+				map[string]interface{}{"field": "user.user_department", "operation": "equals", "value": "Sales"},
+			}},
+		}},
+		"attributes": map[string]interface{}{},
+	}, &got)
+	defer inner.Close()
+
+	d := schema.TestResourceDataRaw(t, resourceUserGroup().Schema, map[string]interface{}{"name": "any"})
+	d.SetId("g1")
+	require.NoError(t, resourceUserGroupRead(d, userGroupTestConfig(inner.URL)))
+	assert.Equal(t, "any", d.Get("member_query.0.match"))
 }

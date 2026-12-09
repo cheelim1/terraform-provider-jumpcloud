@@ -66,6 +66,7 @@ func (f *fakeUserGroups) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g := deepCopyJSON(body)
 		g["id"] = id
 		g["type"] = "user_group"
+		upperCaseGroupOperations(g)
 		f.groups[id] = g
 		_ = json.NewEncoder(w).Encode(g)
 	case strings.HasSuffix(path, "/members") && r.Method == http.MethodGet:
@@ -81,10 +82,17 @@ func (f *fakeUserGroups) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(g)
 		case http.MethodPatch:
-			// Behaves like PUT: the stored group becomes exactly the request.
+			// Behaves like PUT: the stored group becomes exactly the request,
+			// and, as live, a request without a name is refused.
+			if name, _ := body["name"].(string); name == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"message":"missing required property: name"}`))
+				return
+			}
 			g = deepCopyJSON(body)
 			g["id"] = id
 			g["type"] = "user_group"
+			upperCaseGroupOperations(g)
 			f.groups[id] = g
 			_ = json.NewEncoder(w).Encode(g)
 		case http.MethodDelete:
