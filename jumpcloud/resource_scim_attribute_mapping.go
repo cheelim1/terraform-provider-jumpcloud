@@ -140,8 +140,8 @@ func parseScimMappingId(id string) (idmsId, ruleId string, err error) {
 // from state, Delete would report success without deleting). So the response must
 // carry a numeric totalCount that equals the number of rule objects returned. An absent
 // or null rule list is accepted only with a totalCount of 0.
-func idmsListTranslationRules(basePath string, headers map[string]string, idmsId string) ([]map[string]interface{}, error) {
-	raw, err := jcGetRaw(basePath, headers, "/idms/"+idmsId+"/translation-rules")
+func idmsListTranslationRules(rc rawClient, idmsId string) ([]map[string]interface{}, error) {
+	raw, err := jcGetRaw(rc, "/idms/"+idmsId+"/translation-rules")
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func idmsListTranslationRules(basePath string, headers map[string]string, idmsId
 }
 
 // idmsWriteTranslationRules sends one bulk diff of rules to a provisioning config.
-func idmsWriteTranslationRules(basePath string, headers map[string]string, idmsId string, insert []interface{}, deleteIds []string) error {
+func idmsWriteTranslationRules(rc rawClient, idmsId string, insert []interface{}, deleteIds []string) error {
 	if insert == nil {
 		insert = []interface{}{}
 	}
@@ -185,7 +185,7 @@ func idmsWriteTranslationRules(basePath string, headers map[string]string, idmsI
 		"updateTranslationRule":          []interface{}{},
 		"resourceType":                   scimRuleResourceType,
 	}
-	_, err := jcWriteRaw(http.MethodPost, basePath, headers, "/idms/"+idmsId+"/bulk-translation-rules", body)
+	_, err := jcWriteRaw(http.MethodPost, rc, "/idms/"+idmsId+"/bulk-translation-rules", body)
 	return err
 }
 
@@ -203,8 +203,7 @@ func findScimRuleById(rules []map[string]interface{}, ruleId string) map[string]
 }
 
 func resourceScimAttributeMappingCreate(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(meta.(*jcapiv2.Configuration))
 
 	idmsId := d.Get("idms_id").(string)
 	destination := d.Get("destination").(string)
@@ -220,7 +219,7 @@ func resourceScimAttributeMappingCreate(d *schema.ResourceData, meta interface{}
 	unlock := lockIdms(idmsId)
 	defer unlock()
 
-	before, err := idmsListTranslationRules(config.BasePath, headers, idmsId)
+	before, err := idmsListTranslationRules(rc, idmsId)
 	if err != nil {
 		return err
 	}
@@ -249,13 +248,13 @@ func resourceScimAttributeMappingCreate(d *schema.ResourceData, meta interface{}
 		"sourceType":   sourceType,
 		"resourceType": scimRuleResourceType,
 	}}
-	if err := idmsWriteTranslationRules(config.BasePath, headers, idmsId, insert, nil); err != nil {
+	if err := idmsWriteTranslationRules(rc, idmsId, insert, nil); err != nil {
 		return err
 	}
 
 	// No captured write response carries the new rule's id, so find it as the
 	// one new, non-default rule that matches what was just sent.
-	after, err := idmsListTranslationRules(config.BasePath, headers, idmsId)
+	after, err := idmsListTranslationRules(rc, idmsId)
 	if err != nil {
 		return fmt.Errorf("the mapping was created but its id couldn't be read back: %w", err)
 	}
@@ -281,15 +280,14 @@ func resourceScimAttributeMappingCreate(d *schema.ResourceData, meta interface{}
 }
 
 func resourceScimAttributeMappingRead(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(meta.(*jcapiv2.Configuration))
 
 	idmsId, ruleId, err := parseScimMappingId(d.Id())
 	if err != nil {
 		return err
 	}
 
-	rules, err := idmsListTranslationRules(config.BasePath, headers, idmsId)
+	rules, err := idmsListTranslationRules(rc, idmsId)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			d.SetId("")
@@ -322,8 +320,7 @@ func resourceScimAttributeMappingRead(d *schema.ResourceData, meta interface{}) 
 }
 
 func resourceScimAttributeMappingDelete(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(meta.(*jcapiv2.Configuration))
 
 	idmsId, ruleId, err := parseScimMappingId(d.Id())
 	if err != nil {
@@ -332,7 +329,7 @@ func resourceScimAttributeMappingDelete(d *schema.ResourceData, meta interface{}
 
 	// Don't send a delete for a rule that's already gone; what the API does
 	// with an unknown id hasn't been observed.
-	rules, err := idmsListTranslationRules(config.BasePath, headers, idmsId)
+	rules, err := idmsListTranslationRules(rc, idmsId)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil
@@ -347,7 +344,7 @@ func resourceScimAttributeMappingDelete(d *schema.ResourceData, meta interface{}
 		return fmt.Errorf("rule %s is one of the connector's own default mappings; refusing to delete it", ruleId)
 	}
 
-	return idmsWriteTranslationRules(config.BasePath, headers, idmsId, nil, []string{ruleId})
+	return idmsWriteTranslationRules(rc, idmsId, nil, []string{ruleId})
 }
 
 func setToStrings(s *schema.Set) []string {

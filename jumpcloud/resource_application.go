@@ -214,7 +214,7 @@ func resourceApplicationCreate(d *schema.ResourceData, meta interface{}) error {
 	// idp_certificate), which would otherwise end up in TF_LOG output.
 	body := buildApplicationRequestBody(nil, d)
 
-	result, err := ApplicationCreateRaw(configv1.BasePath, configv1.DefaultHeader, body)
+	result, err := ApplicationCreateRaw(rawClientV1(configv1), body)
 	if err != nil {
 		return err
 	}
@@ -230,9 +230,8 @@ func resourceApplicationCreate(d *schema.ResourceData, meta interface{}) error {
 
 func resourceApplicationRead(d *schema.ResourceData, meta interface{}) error {
 	configv1 := convertV2toV1Config(meta.(*jcapiv2.Configuration))
-	apiKey := configv1.DefaultHeader["x-api-key"]
 
-	raw, err := ApplicationGetRaw(configv1.BasePath, configv1.DefaultHeader, d.Id())
+	raw, err := ApplicationGetRaw(rawClientV1(configv1), d.Id())
 	if err != nil {
 		if errors.Is(err, ErrApplicationNotFound) {
 			log.Printf("[WARN] application %s not found, removing from state", d.Id())
@@ -342,7 +341,7 @@ func resourceApplicationRead(d *schema.ResourceData, meta interface{}) error {
 		log.Println("[INFO] response ID is ", id)
 		orgId := configv1.DefaultHeader["x-org-id"]
 
-		metadataXml, err := GetApplicationMetadataXml(configv1.BasePath, orgId, id, apiKey)
+		metadataXml, err := GetApplicationMetadataXml(rawClientV1(configv1), orgId, id)
 		if err != nil {
 			// org_id is optional, but the metadata URL is scoped to an organization. Without it
 			// the fetch can fail on every refresh, so warn instead of failing Read; otherwise
@@ -374,13 +373,13 @@ func resourceApplicationUpdate(d *schema.ResourceData, meta interface{}) error {
 	// authClaimConfiguration, and more -- confirmed via a captured browser request).
 	// The console itself always does a full read-modify-write on save; sending a
 	// fresh, partial body on update risks silently resetting those unmanaged fields.
-	current, err := ApplicationGetRaw(configv1.BasePath, configv1.DefaultHeader, d.Id())
+	current, err := ApplicationGetRaw(rawClientV1(configv1), d.Id())
 	if err != nil {
 		return err
 	}
 
 	body := buildApplicationRequestBody(current, d)
-	if _, err := ApplicationUpdateRaw(configv1.BasePath, configv1.DefaultHeader, d.Id(), body); err != nil {
+	if _, err := ApplicationUpdateRaw(rawClientV1(configv1), d.Id(), body); err != nil {
 		return err
 	}
 	return resourceApplicationRead(d, meta)

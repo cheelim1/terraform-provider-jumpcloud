@@ -197,7 +197,7 @@ func resourceUserGroupCreate(d *schema.ResourceData, m interface{}) error {
 	if v, ok := d.GetOkExists("member_suggestions_notify"); ok {
 		body["memberSuggestionsNotify"] = v.(bool)
 	}
-	group, err := jcWriteRaw(http.MethodPost, config.BasePath, userGroupWriteHeaders(config.DefaultHeader, body), "/usergroups", body)
+	group, err := jcWriteRaw(http.MethodPost, rawClientV2(config).withHeaders(userGroupWriteHeaders(config.DefaultHeader, body)), "/usergroups", body)
 	if err != nil {
 		return fmt.Errorf("error creating user group %s: %s", body["name"], err)
 	}
@@ -310,7 +310,7 @@ func userGroupReadHelper(config *jcapiv2.Configuration, id string) (ug *UserGrou
 	ok bool, err error) {
 
 	// No x-query-dsl header: reads return the same object with or without it.
-	raw, err := jcGetRaw(config.BasePath, config.DefaultHeader, "/usergroups/"+id)
+	raw, err := jcGetRaw(rawClientV2(config), "/usergroups/"+id)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, false, nil
@@ -341,7 +341,7 @@ func resourceUserGroupUpdate(d *schema.ResourceData, m interface{}) error {
 	// clears any top-level field (e.g. description) or attributes key (e.g. a
 	// custom attribute) the request omits. So start from the group's full
 	// current state and change only the fields this resource manages.
-	body, err := jcGetRaw(config.BasePath, config.DefaultHeader, "/usergroups/"+d.Id())
+	body, err := jcGetRaw(rawClientV2(config), "/usergroups/"+d.Id())
 	if err != nil {
 		return fmt.Errorf("error reading user group %s before update: %s", d.Id(), err)
 	}
@@ -395,7 +395,7 @@ func resourceUserGroupUpdate(d *schema.ResourceData, m interface{}) error {
 		body["memberSuggestionsNotify"] = d.Get("member_suggestions_notify").(bool)
 	}
 
-	if _, err := jcWriteRaw(http.MethodPatch, config.BasePath, userGroupWriteHeaders(config.DefaultHeader, body), "/usergroups/"+d.Id(), body); err != nil {
+	if _, err := jcWriteRaw(http.MethodPatch, rawClientV2(config).withHeaders(userGroupWriteHeaders(config.DefaultHeader, body)), "/usergroups/"+d.Id(), body); err != nil {
 		return fmt.Errorf("error updating user group %s: %s", d.Id(), err)
 	}
 

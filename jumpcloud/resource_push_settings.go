@@ -94,7 +94,7 @@ func resolvePushConfigId(config *jcapiv2.Configuration, d *schema.ResourceData) 
 
 func resourcePushSettingsCreateUpdate(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
 	configId, err := resolvePushConfigId(config, d)
 	if err != nil {
@@ -104,7 +104,7 @@ func resourcePushSettingsCreateUpdate(d *schema.ResourceData, meta interface{}) 
 	// The PUT needs the full object back, including server-controlled fields
 	// like readOnly, so overlay the managed fields onto the current object. If
 	// the GET fails, abort instead of writing guessed values for those fields.
-	body, err := jcGetRaw(config.BasePath, headers, "/push/configs/"+configId)
+	body, err := jcGetRaw(rc, "/push/configs/"+configId)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func resourcePushSettingsCreateUpdate(d *schema.ResourceData, meta interface{}) 
 	limit["enabled"] = d.Get("concurrent_limit_enabled").(bool)
 	limit["max"] = d.Get("concurrent_limit_max").(int)
 
-	if _, err := jcWriteRaw(http.MethodPut, config.BasePath, headers, "/push/configs/"+configId, body); err != nil {
+	if _, err := jcWriteRaw(http.MethodPut, rc, "/push/configs/"+configId, body); err != nil {
 		return err
 	}
 
@@ -130,9 +130,9 @@ func resourcePushSettingsCreateUpdate(d *schema.ResourceData, meta interface{}) 
 
 func resourcePushSettingsRead(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
-	raw, err := jcGetRaw(config.BasePath, headers, "/push/configs/"+d.Id())
+	raw, err := jcGetRaw(rc, "/push/configs/"+d.Id())
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			d.SetId("")

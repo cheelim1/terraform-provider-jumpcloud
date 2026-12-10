@@ -36,9 +36,9 @@ func TestOrganizationRawHelpersOmitOrgHeader(t *testing.T) {
 
 	headers := map[string]string{"x-api-key": "test-key", "x-org-id": "org-123"}
 
-	_, err := OrganizationGetRaw(server.URL, headers, "org-123")
+	_, err := OrganizationGetRaw(rawFor(server.URL, headers), "org-123")
 	require.NoError(t, err)
-	_, err = OrganizationUpdateRaw(server.URL, headers, "org-123", map[string]interface{}{"settings": map[string]interface{}{}})
+	_, err = OrganizationUpdateRaw(rawFor(server.URL, headers), "org-123",map[string]interface{}{"settings": map[string]interface{}{}})
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"GET /organizations/org-123", "PUT /organizations/org-123"}, seen)
@@ -56,9 +56,9 @@ func TestOrganizationHeaderOmissionDoesNotAffectOtherRawCalls(t *testing.T) {
 	defer server.Close()
 
 	headers := map[string]string{"x-api-key": "test-key", "x-org-id": "org-123"}
-	_, err := jcGetRaw(server.URL, headers, "/authn/policies/p1")
+	_, err := jcGetRaw(rawFor(server.URL, headers), "/authn/policies/p1")
 	require.NoError(t, err)
-	_, err = ApplicationGetRaw(server.URL, headers, "app1")
+	_, err = ApplicationGetRaw(rawFor(server.URL, headers), "app1")
 	require.NoError(t, err)
 }
 

@@ -29,21 +29,6 @@ var ErrApplicationNotFound = errors.New("application not found")
 // A var so tests can shorten it.
 var applicationRequestTimeout = 30 * time.Second
 
-// applicationRawRequest builds a request for the raw application helpers below, carrying the
-// provider configuration's default headers (x-api-key and, when configured,
-// x-org-id) so raw calls are scoped to the same organization as SDK calls.
-// Debug logging is deliberately off: resty's debug output includes request
-// headers, which would write the x-api-key to the TF_LOG output.
-func applicationRawRequest(headers map[string]string) *resty.Request {
-	req := resty.New().SetTimeout(applicationRequestTimeout).R().SetHeader("Accept", "application/json")
-	for k, v := range headers {
-		if v != "" {
-			req.SetHeader(k, v)
-		}
-	}
-	return req
-}
-
 // ApplicationGetRaw fetches the full, raw JSON representation of an application.
 // Needed because jcapiv1.ApplicationConfig only models a small subset of the real
 // config object -- confirmed via a captured browser request, which showed fields
@@ -51,8 +36,8 @@ func applicationRawRequest(headers map[string]string) *resty.Request {
 // includeGroups, groupsAttributeName, and more) that don't exist anywhere in the
 // generated SDK types, so client.ApplicationsApi.ApplicationsGet silently drops
 // them when unmarshaling into the typed struct.
-func ApplicationGetRaw(basePath string, headers map[string]string, applicationId string) (map[string]interface{}, error) {
-	resp, err := applicationRawRequest(headers).Get(basePath + "/applications/" + applicationId)
+func ApplicationGetRaw(rc rawClient, applicationId string) (map[string]interface{}, error) {
+	resp, err := rc.request(applicationRequestTimeout).Get(rc.BasePath + "/applications/" + applicationId)
 	if err != nil {
 		return nil, err
 	}
@@ -75,8 +60,8 @@ func ApplicationGetRaw(basePath string, headers map[string]string, applicationId
 // applicationWriteRaw POSTs or PUTs a raw application body, for the same reason
 // ApplicationGetRaw bypasses the generated client: the typed Application/
 // ApplicationConfig structs can't represent the fields this resource now manages.
-func applicationWriteRaw(method, basePath string, headers map[string]string, path string, body map[string]interface{}) (map[string]interface{}, error) {
-	req := applicationRawRequest(headers).
+func applicationWriteRaw(method string, rc rawClient, path string, body map[string]interface{}) (map[string]interface{}, error) {
+	req := rc.request(applicationRequestTimeout).
 		SetHeader("Content-Type", "application/json").
 		SetBody(body)
 
@@ -84,9 +69,9 @@ func applicationWriteRaw(method, basePath string, headers map[string]string, pat
 	var err error
 	switch method {
 	case http.MethodPost:
-		resp, err = req.Post(basePath + path)
+		resp, err = req.Post(rc.BasePath + path)
 	case http.MethodPut:
-		resp, err = req.Put(basePath + path)
+		resp, err = req.Put(rc.BasePath + path)
 	default:
 		return nil, fmt.Errorf("applicationWriteRaw: unsupported method %s", method)
 	}
@@ -106,13 +91,13 @@ func applicationWriteRaw(method, basePath string, headers map[string]string, pat
 }
 
 // ApplicationCreateRaw creates an application from a raw request body.
-func ApplicationCreateRaw(basePath string, headers map[string]string, body map[string]interface{}) (map[string]interface{}, error) {
-	return applicationWriteRaw(http.MethodPost, basePath, headers, "/applications", body)
+func ApplicationCreateRaw(rc rawClient, body map[string]interface{}) (map[string]interface{}, error) {
+	return applicationWriteRaw(http.MethodPost, rc, "/applications", body)
 }
 
 // ApplicationUpdateRaw updates an application from a raw request body.
-func ApplicationUpdateRaw(basePath string, headers map[string]string, applicationId string, body map[string]interface{}) (map[string]interface{}, error) {
-	return applicationWriteRaw(http.MethodPut, basePath, headers, "/applications/"+applicationId, body)
+func ApplicationUpdateRaw(rc rawClient, applicationId string, body map[string]interface{}) (map[string]interface{}, error) {
+	return applicationWriteRaw(http.MethodPut, rc, "/applications/"+applicationId, body)
 }
 
 const metadataXmlTimeout = 30 * time.Second
@@ -140,24 +125,9 @@ func isNotFound(res *http.Response, err error) bool {
 // underlying object has been deleted outside Terraform.
 var ErrNotFound = errors.New("not found")
 
-// jcRawRequest builds a request for the raw helpers below, carrying the
-// provider configuration's default headers (x-api-key and, when configured,
-// x-org-id) so raw calls are scoped to the same organization as SDK calls.
-// Debug logging is deliberately off: resty's debug output includes request
-// headers, which would write the x-api-key to the TF_LOG output.
-func jcRawRequest(headers map[string]string) *resty.Request {
-	req := resty.New().SetTimeout(rawRequestTimeout).R().SetHeader("Accept", "application/json")
-	for k, v := range headers {
-		if v != "" {
-			req.SetHeader(k, v)
-		}
-	}
-	return req
-}
-
 // jcGetRaw fetches a raw JSON object from a v1 or v2 JumpCloud endpoint.
-func jcGetRaw(basePath string, headers map[string]string, path string) (map[string]interface{}, error) {
-	resp, err := jcRawRequest(headers).Get(basePath + path)
+func jcGetRaw(rc rawClient, path string) (map[string]interface{}, error) {
+	resp, err := rc.request(rawRequestTimeout).Get(rc.BasePath + path)
 	if err != nil {
 		return nil, err
 	}
@@ -179,8 +149,8 @@ func jcGetRaw(basePath string, headers map[string]string, path string) (map[stri
 
 // jcListRaw fetches the "results" array from a v1 list endpoint, as a slice of
 // raw JSON objects.
-func jcListRaw(basePath string, headers map[string]string, path string) ([]map[string]interface{}, error) {
-	resp, err := jcRawRequest(headers).Get(basePath + path)
+func jcListRaw(rc rawClient, path string) ([]map[string]interface{}, error) {
+	resp, err := rc.request(rawRequestTimeout).Get(rc.BasePath + path)
 	if err != nil {
 		return nil, err
 	}
@@ -201,8 +171,8 @@ func jcListRaw(basePath string, headers map[string]string, path string) ([]map[s
 // jcListArrayRaw fetches a v2 list endpoint that returns a bare JSON array
 // directly (confirmed live for /push/configs and /webauthn/configs), unlike
 // v1 list endpoints (jcListRaw), which wrap results in a "results" key.
-func jcListArrayRaw(basePath string, headers map[string]string, path string) ([]map[string]interface{}, error) {
-	resp, err := jcRawRequest(headers).Get(basePath + path)
+func jcListArrayRaw(rc rawClient, path string) ([]map[string]interface{}, error) {
+	resp, err := rc.request(rawRequestTimeout).Get(rc.BasePath + path)
 	if err != nil {
 		return nil, err
 	}
@@ -222,8 +192,8 @@ func jcListArrayRaw(basePath string, headers map[string]string, path string) ([]
 // JumpCloud endpoint. Some V2 endpoints answer a successful write with 204 and
 // an empty body, so an empty response body is treated as success rather than
 // a decode error.
-func jcWriteRaw(method, basePath string, headers map[string]string, path string, body map[string]interface{}) (map[string]interface{}, error) {
-	req := jcRawRequest(headers).SetHeader("Content-Type", "application/json")
+func jcWriteRaw(method string, rc rawClient, path string, body map[string]interface{}) (map[string]interface{}, error) {
+	req := rc.request(rawRequestTimeout).SetHeader("Content-Type", "application/json")
 	if body != nil {
 		req = req.SetBody(body)
 	}
@@ -232,13 +202,13 @@ func jcWriteRaw(method, basePath string, headers map[string]string, path string,
 	var err error
 	switch method {
 	case http.MethodPost:
-		resp, err = req.Post(basePath + path)
+		resp, err = req.Post(rc.BasePath + path)
 	case http.MethodPut:
-		resp, err = req.Put(basePath + path)
+		resp, err = req.Put(rc.BasePath + path)
 	case http.MethodPatch:
-		resp, err = req.Patch(basePath + path)
+		resp, err = req.Patch(rc.BasePath + path)
 	case http.MethodDelete:
-		resp, err = req.Delete(basePath + path)
+		resp, err = req.Delete(rc.BasePath + path)
 	default:
 		return nil, fmt.Errorf("jcWriteRaw: unsupported method %s", method)
 	}
@@ -266,8 +236,8 @@ func jcWriteRaw(method, basePath string, headers map[string]string, path string,
 }
 
 // OrganizationsListRaw lists organizations visible to this API key (v1).
-func OrganizationsListRaw(basePath string, headers map[string]string) ([]map[string]interface{}, error) {
-	return jcListRaw(basePath, headers, "/organizations")
+func OrganizationsListRaw(rc rawClient) ([]map[string]interface{}, error) {
+	return jcListRaw(rc, "/organizations")
 }
 
 // withoutOrgHeader returns a copy of headers without x-org-id. The
@@ -289,14 +259,14 @@ func withoutOrgHeader(headers map[string]string) map[string]string {
 // OrganizationGetRaw fetches the full, raw JSON representation of an
 // organization (v1), including its settings object. It never sends x-org-id;
 // see withoutOrgHeader.
-func OrganizationGetRaw(basePath string, headers map[string]string, orgId string) (map[string]interface{}, error) {
-	return jcGetRaw(basePath, withoutOrgHeader(headers), "/organizations/"+orgId)
+func OrganizationGetRaw(rc rawClient, orgId string) (map[string]interface{}, error) {
+	return jcGetRaw(rc.withHeaders(withoutOrgHeader(rc.Headers)), "/organizations/"+orgId)
 }
 
 // OrganizationUpdateRaw updates an organization (v1) from a raw request body.
 // It never sends x-org-id; see withoutOrgHeader.
-func OrganizationUpdateRaw(basePath string, headers map[string]string, orgId string, body map[string]interface{}) (map[string]interface{}, error) {
-	result, err := jcWriteRaw(http.MethodPut, basePath, withoutOrgHeader(headers), "/organizations/"+orgId, body)
+func OrganizationUpdateRaw(rc rawClient, orgId string, body map[string]interface{}) (map[string]interface{}, error) {
+	result, err := jcWriteRaw(http.MethodPut, rc.withHeaders(withoutOrgHeader(rc.Headers)), "/organizations/"+orgId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -310,22 +280,22 @@ func OrganizationUpdateRaw(basePath string, headers map[string]string, orgId str
 
 // AuthPolicyGetRaw fetches the full, raw JSON representation of an
 // authentication policy (v2).
-func AuthPolicyGetRaw(basePath string, headers map[string]string, id string) (map[string]interface{}, error) {
-	return jcGetRaw(basePath, headers, "/authn/policies/"+id)
+func AuthPolicyGetRaw(rc rawClient, id string) (map[string]interface{}, error) {
+	return jcGetRaw(rc, "/authn/policies/"+id)
 }
 
 // AuthPolicyCreateRaw creates an authentication policy (v2) from a raw request body.
-func AuthPolicyCreateRaw(basePath string, headers map[string]string, body map[string]interface{}) (map[string]interface{}, error) {
-	return jcWriteRaw(http.MethodPost, basePath, headers, "/authn/policies", body)
+func AuthPolicyCreateRaw(rc rawClient, body map[string]interface{}) (map[string]interface{}, error) {
+	return jcWriteRaw(http.MethodPost, rc, "/authn/policies", body)
 }
 
 // AuthPolicyUpdateRaw updates an authentication policy (v2) from a raw request body.
-func AuthPolicyUpdateRaw(basePath string, headers map[string]string, id string, body map[string]interface{}) (map[string]interface{}, error) {
+func AuthPolicyUpdateRaw(rc rawClient, id string, body map[string]interface{}) (map[string]interface{}, error) {
 	// Confirmed live via a captured browser request: this endpoint uses PATCH,
 	// not PUT (PUT 404s). jc-cli's generic V2Client.Update always uses PUT,
 	// which is wrong for this specific endpoint -- another case of jc-cli's
 	// own assumptions not holding for this unverified area.
-	result, err := jcWriteRaw(http.MethodPatch, basePath, headers, "/authn/policies/"+id, body)
+	result, err := jcWriteRaw(http.MethodPatch, rc, "/authn/policies/"+id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -336,8 +306,8 @@ func AuthPolicyUpdateRaw(basePath string, headers map[string]string, id string, 
 }
 
 // AuthPolicyDeleteRaw deletes an authentication policy (v2).
-func AuthPolicyDeleteRaw(basePath string, headers map[string]string, id string) error {
-	_, err := jcWriteRaw(http.MethodDelete, basePath, headers, "/authn/policies/"+id, nil)
+func AuthPolicyDeleteRaw(rc rawClient, id string) error {
+	_, err := jcWriteRaw(http.MethodDelete, rc, "/authn/policies/"+id, nil)
 	return err
 }
 
@@ -347,7 +317,7 @@ func AuthPolicyDeleteRaw(basePath string, headers map[string]string, id string) 
 // when the list holds several objects: list order isn't a selection contract,
 // and writing to the wrong config would silently change the wrong settings.
 func discoverSingletonConfigId(config *jcapiv2.Configuration, path, name string, idKeys ...string) (string, error) {
-	configs, err := jcListArrayRaw(config.BasePath, config.DefaultHeader, path)
+	configs, err := jcListArrayRaw(rawClientV2(config), path)
 	if err != nil {
 		return "", err
 	}
@@ -368,18 +338,26 @@ func discoverSingletonConfigId(config *jcapiv2.Configuration, path, name string,
 
 // Gets an application's metadata XML for SAML authentication
 // this direct API call is a needed workaround since JumpCloud does not offer this endpoint through its SDK
-// basePathV1 is the v1 API base path (e.g. https://console.jumpcloud.com/api,
+// rc.BasePath is the v1 API base path (e.g. https://console.jumpcloud.com/api,
 // what convertV2toV1Config derives from the provider's configuration).
-func GetApplicationMetadataXml(basePathV1, orgId string, applicationId string, apiKey string) (string, error) {
-	url := applicationMetadataXmlURL(basePathV1, orgId, applicationId)
+// Unlike the JSON helpers it sends only the API key -- no Accept header and no
+// x-org-id, which the URL already carries -- so the call is unchanged from
+// before service accounts; the transport supplies a service account's Bearer token.
+func GetApplicationMetadataXml(rc rawClient, orgId string, applicationId string) (string, error) {
+	url := applicationMetadataXmlURL(rc.BasePath, orgId, applicationId)
 
 	// Debug logging is deliberately off: resty's debug output includes request headers,
-	// which would write the x-api-key to the TF_LOG output.
+	// which would write credentials to the TF_LOG output.
 	client := resty.New().SetTimeout(metadataXmlTimeout)
+	if rc.Transport != nil {
+		client.SetTransport(rc.Transport)
+	}
 
-	resp, err := client.R().
-		SetHeader("x-api-key", apiKey).
-		Get(url)
+	req := client.R()
+	if apiKey := rc.Headers["x-api-key"]; apiKey != "" {
+		req.SetHeader("x-api-key", apiKey)
+	}
+	resp, err := req.Get(url)
 
 	if err != nil {
 		return "", err

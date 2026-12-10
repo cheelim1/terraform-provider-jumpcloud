@@ -529,11 +529,11 @@ func TestFakeRefusesRuleWithoutQueryDSL(t *testing.T) {
 	body := map[string]interface{}{"name": "x", "memberQuery": rule}
 	config := userGroupTestConfig(server.URL)
 
-	_, err := jcWriteRaw(http.MethodPost, config.BasePath, config.DefaultHeader, "/usergroups", body)
+	_, err := jcWriteRaw(http.MethodPost, rawClientV2(config), "/usergroups", body)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "memberQuery.queryType is required")
 
-	_, err = jcWriteRaw(http.MethodPost, config.BasePath, userGroupHeaders(config.DefaultHeader), "/usergroups", body)
+	_, err = jcWriteRaw(http.MethodPost, rawClientV2(config).withHeaders(userGroupHeaders(config.DefaultHeader)), "/usergroups", body)
 	require.NoError(t, err)
 }
 

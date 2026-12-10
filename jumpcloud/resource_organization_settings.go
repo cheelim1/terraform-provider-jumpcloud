@@ -72,8 +72,8 @@ func resolveOrgId(configv1 *jcapiv1.Configuration, d *schema.ResourceData) (stri
 		return v, nil
 	}
 
-	headers := configv1.DefaultHeader
-	orgs, err := OrganizationsListRaw(configv1.BasePath, headers)
+	rc := rawClientV1(configv1)
+	orgs, err := OrganizationsListRaw(rc)
 	if err != nil {
 		return "", err
 	}
@@ -98,19 +98,19 @@ func resolveOrgId(configv1 *jcapiv1.Configuration, d *schema.ResourceData) (stri
 
 func resourceOrganizationSettingsCreate(d *schema.ResourceData, meta interface{}) error {
 	configv1 := convertV2toV1Config(meta.(*jcapiv2.Configuration))
-	headers := configv1.DefaultHeader
+	rc := rawClientV1(configv1)
 
 	orgId, err := resolveOrgId(configv1, d)
 	if err != nil {
 		return err
 	}
 
-	current, err := OrganizationGetRaw(configv1.BasePath, headers, orgId)
+	current, err := OrganizationGetRaw(rc, orgId)
 	if err != nil {
 		return err
 	}
 	applyManagedOrgSettings(current, d)
-	if _, err := OrganizationUpdateRaw(configv1.BasePath, headers, orgId, current); err != nil {
+	if _, err := OrganizationUpdateRaw(rc, orgId, current); err != nil {
 		return err
 	}
 
@@ -120,9 +120,9 @@ func resourceOrganizationSettingsCreate(d *schema.ResourceData, meta interface{}
 
 func resourceOrganizationSettingsRead(d *schema.ResourceData, meta interface{}) error {
 	configv1 := convertV2toV1Config(meta.(*jcapiv2.Configuration))
-	headers := configv1.DefaultHeader
+	rc := rawClientV1(configv1)
 
-	raw, err := OrganizationGetRaw(configv1.BasePath, headers, d.Id())
+	raw, err := OrganizationGetRaw(rc, d.Id())
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			d.SetId("")
@@ -146,14 +146,14 @@ func resourceOrganizationSettingsRead(d *schema.ResourceData, meta interface{}) 
 
 func resourceOrganizationSettingsUpdate(d *schema.ResourceData, meta interface{}) error {
 	configv1 := convertV2toV1Config(meta.(*jcapiv2.Configuration))
-	headers := configv1.DefaultHeader
+	rc := rawClientV1(configv1)
 
-	current, err := OrganizationGetRaw(configv1.BasePath, headers, d.Id())
+	current, err := OrganizationGetRaw(rc, d.Id())
 	if err != nil {
 		return err
 	}
 	applyManagedOrgSettings(current, d)
-	if _, err := OrganizationUpdateRaw(configv1.BasePath, headers, d.Id(), current); err != nil {
+	if _, err := OrganizationUpdateRaw(rc, d.Id(), current); err != nil {
 		return err
 	}
 	return resourceOrganizationSettingsRead(d, meta)
@@ -161,9 +161,9 @@ func resourceOrganizationSettingsUpdate(d *schema.ResourceData, meta interface{}
 
 func resourceOrganizationSettingsDelete(d *schema.ResourceData, meta interface{}) error {
 	configv1 := convertV2toV1Config(meta.(*jcapiv2.Configuration))
-	headers := configv1.DefaultHeader
+	rc := rawClientV1(configv1)
 
-	current, err := OrganizationGetRaw(configv1.BasePath, headers, d.Id())
+	current, err := OrganizationGetRaw(rc, d.Id())
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			d.SetId("")
@@ -179,7 +179,7 @@ func resourceOrganizationSettingsDelete(d *schema.ResourceData, meta interface{}
 	}
 	settings["requireAdminMFA"] = false
 
-	if _, err := OrganizationUpdateRaw(configv1.BasePath, headers, d.Id(), current); err != nil {
+	if _, err := OrganizationUpdateRaw(rc, d.Id(), current); err != nil {
 		return err
 	}
 
