@@ -192,6 +192,62 @@ func userGroupHeaders(base map[string]string) map[string]string {
 	return h
 }
 
+// userGroupWriteHeaders returns the headers for a group write. The v2 query
+// DSL header is added only when the body carries a rule in the v2 shape. Any
+// other write -- a static group, or a group whose rule is in the legacy v1 form
+// -- goes out exactly as before dynamic membership was supported, so the v1 rule
+// isn't validated against the v2 schema.
+func userGroupWriteHeaders(base map[string]string, body map[string]interface{}) map[string]string {
+	if !isV2MemberQuery(body["memberQuery"]) {
+		return base
+	}
+	lowerCaseGroupOperations(body["memberQuery"].(map[string]interface{})["filters"].([]interface{}))
+	return userGroupHeaders(base)
+}
+
+// isV2MemberQuery reports whether q is a rule in the v2 shape: no v1
+// queryType, and at least one filter, every one of them an object.
+func isV2MemberQuery(q interface{}) bool {
+	m, ok := q.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	if _, v1 := m["queryType"]; v1 {
+		return false
+	}
+	filters, _ := m["filters"].([]interface{})
+	if len(filters) == 0 {
+		return false
+	}
+	for _, f := range filters {
+		if _, ok := f.(map[string]interface{}); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// lowerCaseGroupOperations rewrites and/or group operations in lower case.
+// JumpCloud stores them upper-cased ("OR"), but only the lower-case form has
+// been seen accepted on a write, and a rule read back is re-sent on every
+// update.
+func lowerCaseGroupOperations(filters []interface{}) {
+	for _, f := range filters {
+		fm, ok := f.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		inner, nested := fm["filters"].([]interface{})
+		if !nested {
+			continue
+		}
+		if op, ok := fm["operation"].(string); ok {
+			fm["operation"] = strings.ToLower(op)
+		}
+		lowerCaseGroupOperations(inner)
+	}
+}
+
 // expandMemberQuery builds the API's memberQuery from the member_query block.
 func expandMemberQuery(raw []interface{}) map[string]interface{} {
 	if len(raw) == 0 || raw[0] == nil {
@@ -222,7 +278,8 @@ func expandMemberQuery(raw []interface{}) map[string]interface{} {
 // flattenMemberQuery is the inverse of expandMemberQuery. It accepts both the
 // v2 ("operation") and v1 ("operator") leaf spellings. A rule built in the
 // console's advanced builder can be shaped in ways the block can't express;
-// that is an error rather than a silent misread.
+// that is an error rather than a silent misread; Read logs it and leaves
+// member_query empty.
 func flattenMemberQuery(query map[string]interface{}) ([]interface{}, error) {
 	if query == nil {
 		return nil, nil
@@ -289,11 +346,11 @@ func isOrOperation(op interface{}) bool {
 
 var errLegacyMemberQuery = fmt.Errorf("the group's membership rule uses the legacy " +
 	"string form (\"field:$op:value\") that member_query can't represent; " +
-	"manage this rule in the JumpCloud console")
+	"manage this rule in the JumpCloud console, or set member_query to replace it")
 
 var errUnsupportedMemberQuery = fmt.Errorf("the group's membership rule uses a shape " +
 	"that member_query can't represent (nested and/or groups, list or non-string values); " +
-	"manage this rule in the JumpCloud console")
+	"manage this rule in the JumpCloud console, or set member_query to replace it")
 
 func expandExemptions(ids []interface{}) []interface{} {
 	out := make([]interface{}, 0, len(ids))
