@@ -14,7 +14,8 @@ Provides a JumpCloud user group resource. Refer to the [JumpCloud API model](htt
 
 ```terraform
 resource "jumpcloud_user_group" "example" {
-  name = "My User Group"
+  name        = "My User Group"
+  description = "Engineering staff"
 
   # Inherited by every member, e.g. for an SSO application's attribute
   # mappings (source: Custom User Group Attribute).
@@ -61,6 +62,7 @@ output "group_id" {
 
 - `attributes` (Map of String)
 - `custom_attributes` (Map of String) String-valued custom attributes on the group, which members inherit (e.g. for SSO attribute mappings). When set, this is authoritative over the group's string-valued custom attributes; non-string ones set in the console are left untouched. Omit it to leave the group's custom attributes unchanged, or set it to an empty map (`{}`) to remove all of the string-valued ones. JumpCloud's built-in attribute names (ldapGroups, posixGroups, radius, sambaEnabled, sudo) can't be used as custom attribute names.
+- `description` (String) A description of the group. Omit it to leave the group's existing description unchanged. It can't be cleared by setting it to an empty string.
 - `member_query` (Block List, Max: 1) The rule that decides a dynamic group's members. Requires a dynamic `membership_method`. Omit it to leave the group's rule unmanaged; set `membership_method = "STATIC"` to drop the rule. (see [below for nested schema](#nestedblock--member_query))
 - `member_query_exemptions` (Set of String) IDs of users to keep in (or out of) a dynamic group regardless of `member_query`.
 - `member_suggestions_notify` (Boolean) Whether JumpCloud emails administrators about membership suggestions (`DYNAMIC_REVIEW_REQUIRED` groups).

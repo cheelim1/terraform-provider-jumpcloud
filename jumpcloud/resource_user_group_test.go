@@ -37,6 +37,7 @@ func TestAccUserGroup(t *testing.T) {
 				Config: testAccUserGroupCreate(rName, gid, posixName),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("jumpcloud_user_group.test_group", "name", rName),
+					resource.TestCheckResourceAttr("jumpcloud_user_group.test_group", "description", "created by acceptance test"),
 					resource.TestCheckResourceAttr("jumpcloud_user_group.test_group",
 						"attributes.posix_groups", fmt.Sprintf("%d:%s", gid, posixName)),
 					resource.TestCheckResourceAttr("jumpcloud_user_group.test_group", "members.#", "123"),
@@ -86,6 +87,7 @@ func testAccUserGroupCreate(name string, gid int, posixName string) string {
 		}
 		resource "jumpcloud_user_group" "test_group" {
     		name = "%[1]s"
+			description = "created by acceptance test"
 			attributes = {
 				posix_groups = "%[2]d:%[3]s"
 			}
