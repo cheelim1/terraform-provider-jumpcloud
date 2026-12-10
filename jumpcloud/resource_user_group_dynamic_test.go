@@ -1,7 +1,10 @@
 package jumpcloud
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -15,13 +18,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// requireQueryDSL wraps a fake so every request is checked for the v2 query
-// DSL header; without it JumpCloud would read and write the v1 rule shape.
+// requireQueryDSL wraps a fake so every group request is checked for the v2
+// query DSL header: a write carrying a v2-shaped rule must have it, and every
+// other request -- reads, static groups, a legacy v1 rule -- must go out
+// without it, exactly as before dynamic membership was supported.
 func requireQueryDSL(t *testing.T, inner *httptest.Server) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Members go through the SDK client, which has no rule in its payloads.
 		if !strings.HasSuffix(r.URL.Path, "/members") {
-			assert.Equal(t, "v2", r.Header.Get("x-query-dsl"), "%s %s must ask for the v2 query DSL", r.Method, r.URL.Path)
+			want := ""
+			if r.Method == http.MethodPost || r.Method == http.MethodPatch {
+				raw, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				var body map[string]interface{}
+				require.NoError(t, json.Unmarshal(raw, &body))
+				if isV2MemberQuery(body["memberQuery"]) {
+					want = "v2"
+				}
+			}
+			assert.Equal(t, want, r.Header.Get("x-query-dsl"), "%s %s: x-query-dsl", r.Method, r.URL.Path)
 		}
 		inner.Config.Handler.ServeHTTP(w, r)
 	}))
@@ -167,10 +183,17 @@ func TestUserGroupCustomizeDiff(t *testing.T) {
 		cfg["membership_method"] = "STATIC"
 		assert.ErrorContains(t, diff(cfg), "member_query requires membership_method")
 	})
-	t.Run("a rule with no method at all is rejected", func(t *testing.T) {
+	t.Run("a dynamic method without a rule is rejected", func(t *testing.T) {
+		cfg := dynamicGroupConfig("all")
+		delete(cfg, "member_query")
+		assert.ErrorContains(t, diff(cfg), "requires a member_query block")
+	})
+	// An omitted method and one set from an expression only known at apply look
+	// the same at plan time, so the plan can't tell them apart: Create checks.
+	t.Run("a rule with no method at all is left to Create", func(t *testing.T) {
 		cfg := dynamicGroupConfig("all")
 		delete(cfg, "membership_method")
-		assert.ErrorContains(t, diff(cfg), "member_query requires membership_method")
+		assert.NoError(t, diff(cfg))
 	})
 	t.Run("static groups still take members", func(t *testing.T) {
 		assert.NoError(t, diff(map[string]interface{}{"name": "s", "members": []interface{}{"a@x.com"}}))
@@ -285,27 +308,92 @@ func TestUserGroupDynamicLifecycle(t *testing.T) {
 	})
 }
 
-// A rule built in the console's advanced builder can be shaped in ways
-// member_query can't hold; Read must say so rather than misread it.
-func TestResourceUserGroupReadRejectsUnsupportedRule(t *testing.T) {
-	var got map[string]interface{}
-	inner := userGroupTestServer(t, map[string]interface{}{
-		"id":               "g1",
-		"name":             "adv",
-		"membershipMethod": "DYNAMIC_AUTOMATED",
-		"memberQuery": map[string]interface{}{"filters": []interface{}{
-			map[string]interface{}{"operation": "and", "filters": []interface{}{}},
+// A rule member_query can't hold -- built in the console's advanced builder, or
+// stored in the legacy string form -- must not make Read fail: that would fail
+// every plan that includes the group. Read leaves member_query empty instead,
+// and keeps the method.
+func TestResourceUserGroupReadToleratesUnsupportedRule(t *testing.T) {
+	for name, rule := range map[string]map[string]interface{}{
+		"advanced builder": {"filters": []interface{}{
+			map[string]interface{}{"operation": "AND", "filters": []interface{}{
+				map[string]interface{}{"operation": "OR", "filters": []interface{}{
+					map[string]interface{}{"field": "user.user_department", "operation": "equals", "value": "Sales"},
+				}},
+			}},
 		}},
-		"attributes": map[string]interface{}{},
-	}, &got)
-	defer inner.Close()
+		"legacy string form": {"queryType": "Filter", "filters": []interface{}{"state:$eq:ACTIVATED"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got map[string]interface{}
+			inner := userGroupTestServer(t, map[string]interface{}{
+				"id":               "g1",
+				"name":             "adv",
+				"membershipMethod": "DYNAMIC_AUTOMATED",
+				"memberQuery":      rule,
+				"attributes":       map[string]interface{}{},
+			}, &got)
+			defer inner.Close()
 
-	d := schema.TestResourceDataRaw(t, resourceUserGroup().Schema, map[string]interface{}{"name": "adv"})
-	d.SetId("g1")
-	err := resourceUserGroupRead(d, userGroupTestConfig(inner.URL))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "g1")
-	assert.Contains(t, err.Error(), "manage this rule in the JumpCloud console")
+			d := schema.TestResourceDataRaw(t, resourceUserGroup().Schema, map[string]interface{}{"name": "adv"})
+			d.SetId("g1")
+			require.NoError(t, resourceUserGroupRead(d, userGroupTestConfig(inner.URL)))
+			assert.Empty(t, d.Get("member_query"))
+			assert.Equal(t, "DYNAMIC_AUTOMATED", d.Get("membership_method"))
+			assert.Equal(t, "g1", d.Id())
+		})
+	}
+}
+
+// A member_query without a dynamic method is refused before anything is
+// written, including when the method is only known at apply time.
+func TestResourceUserGroupCreateRejectsRuleWithoutDynamicMethod(t *testing.T) {
+	var got map[string]interface{}
+	server := userGroupTestServer(t, nil, &got)
+	defer server.Close()
+
+	cfg := dynamicGroupConfig("all")
+	delete(cfg, "membership_method")
+	d := schema.TestResourceDataRaw(t, resourceUserGroup().Schema, cfg)
+	err := resourceUserGroupCreate(d, userGroupTestConfig(server.URL))
+	require.ErrorContains(t, err, "member_query requires membership_method")
+	assert.Nil(t, got, "nothing may be written")
+	assert.Empty(t, d.Id())
+}
+
+func TestUserGroupWriteHeaders(t *testing.T) {
+	base := map[string]string{"x-api-key": "k"}
+	v2 := func(op string) map[string]interface{} {
+		return map[string]interface{}{"filters": []interface{}{
+			map[string]interface{}{"operation": op, "filters": []interface{}{
+				map[string]interface{}{"field": "user.user_department", "operation": "equals", "value": "Sales"},
+			}},
+		}}
+	}
+
+	for name, body := range map[string]map[string]interface{}{
+		"static group":       {"name": "s"},
+		"null rule":          {"name": "s", "memberQuery": nil},
+		"empty rule":         {"name": "s", "memberQuery": map[string]interface{}{"filters": []interface{}{}}},
+		"legacy string rule": {"name": "s", "memberQuery": map[string]interface{}{"queryType": "Filter", "filters": []interface{}{"state:$eq:ACTIVATED"}}},
+		"v1 object rule":     {"name": "s", "memberQuery": map[string]interface{}{"queryType": "FilterQuery", "filters": []interface{}{map[string]interface{}{"field": "x", "operator": "$eq", "value": "y"}}}},
+	} {
+		t.Run(name+" goes out as before", func(t *testing.T) {
+			h := userGroupWriteHeaders(base, body)
+			assert.Equal(t, base, h)
+			_, has := h["x-query-dsl"]
+			assert.False(t, has)
+		})
+	}
+
+	t.Run("v2 rule asks for v2, with group operations lower-cased", func(t *testing.T) {
+		body := map[string]interface{}{"name": "d", "memberQuery": v2("OR")}
+		h := userGroupWriteHeaders(base, body)
+		assert.Equal(t, "v2", h["x-query-dsl"])
+		assert.Equal(t, "k", h["x-api-key"])
+		assert.Equal(t, v2("or"), body["memberQuery"])
+		_, touched := base["x-query-dsl"]
+		assert.False(t, touched, "the shared default headers must not change")
+	})
 }
 
 // upperCaseGroupOperations mimics JumpCloud, which stores a rule's group
@@ -398,20 +486,32 @@ func TestResourceUserGroupReadUpperCaseOr(t *testing.T) {
 
 const missingQueryDSLMessage = `{"message":"Bad Request: memberQuery.queryType is required"}`
 
+// v1RuleWithQueryDSLMessage is the fakes' answer to a v1 (queryType) rule sent
+// with the v2 header. What JumpCloud does then hasn't been observed; refusing
+// it is the cautious model, so the provider must never send that combination.
+const v1RuleWithQueryDSLMessage = `{"message":"fake: v1 rule sent with x-query-dsl: v2"}`
+
 // rejectMissingQueryDSL models JumpCloud on a group write: without
 // `x-query-dsl: v2` the rule is validated against the v1 schema, which needs a
 // queryType. It reports whether it refused the request.
 func rejectMissingQueryDSL(w http.ResponseWriter, r *http.Request, body map[string]interface{}) bool {
 	q, ok := body["memberQuery"].(map[string]interface{})
-	if !ok || r.Header.Get("x-query-dsl") == "v2" {
+	if !ok {
 		return false
 	}
-	if _, hasType := q["queryType"]; hasType {
-		return false
+	_, hasType := q["queryType"]
+	withHeader := r.Header.Get("x-query-dsl") == "v2"
+	switch {
+	case hasType && withHeader:
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(v1RuleWithQueryDSLMessage))
+		return true
+	case !hasType && !withHeader:
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(missingQueryDSLMessage))
+		return true
 	}
-	w.WriteHeader(http.StatusBadRequest)
-	_, _ = w.Write([]byte(missingQueryDSLMessage))
-	return true
+	return false
 }
 
 // The fakes refuse a rule written without the header, so any write path that
@@ -437,8 +537,9 @@ func TestFakeRefusesRuleWithoutQueryDSL(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Every group write -- create, a rule change, and the switch to STATIC -- must
-// carry the header. The fakes enforce it whenever a rule is in the body.
+// Every group write that carries a v2 rule -- create, a rule change, a rename
+// that sends the stored rule back -- must carry the header; the switch to STATIC
+// drops the rule. The fakes enforce the header whenever a rule is in the body.
 func TestUserGroupWritesCarryQueryDSL(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
 		var got map[string]interface{}

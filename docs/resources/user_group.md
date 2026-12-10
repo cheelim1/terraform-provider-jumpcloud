@@ -61,7 +61,7 @@ output "group_id" {
 
 - `attributes` (Map of String)
 - `custom_attributes` (Map of String) String-valued custom attributes on the group, which members inherit (e.g. for SSO attribute mappings). When set, this is authoritative over the group's string-valued custom attributes; non-string ones set in the console are left untouched. Omit it to leave the group's custom attributes unchanged, or set it to an empty map (`{}`) to remove all of the string-valued ones. JumpCloud's built-in attribute names (ldapGroups, posixGroups, radius, sambaEnabled, sudo) can't be used as custom attribute names.
-- `member_query` (Block List, Max: 1) The rule that decides a dynamic group's members. Requires a dynamic `membership_method`. (see [below for nested schema](#nestedblock--member_query))
+- `member_query` (Block List, Max: 1) The rule that decides a dynamic group's members. Requires a dynamic `membership_method`. Omit it to leave the group's rule unmanaged; set `membership_method = "STATIC"` to drop the rule. (see [below for nested schema](#nestedblock--member_query))
 - `member_query_exemptions` (Set of String) IDs of users to keep in (or out of) a dynamic group regardless of `member_query`.
 - `member_suggestions_notify` (Boolean) Whether JumpCloud emails administrators about membership suggestions (`DYNAMIC_REVIEW_REQUIRED` groups).
 - `membership_method` (String) How membership is decided: `STATIC` (managed by hand, the default), `DYNAMIC_AUTOMATED` (JumpCloud applies `member_query` automatically) or `DYNAMIC_REVIEW_REQUIRED` (JumpCloud turns changes into suggestions an administrator must approve).
@@ -95,7 +95,10 @@ Required:
 
 - Set `membership_method` to a `DYNAMIC_*` value and describe the rule in `member_query`.
 - `members` can't be set on a dynamic group, and `jumpcloud_user_group_membership` resources would be undone by the rule. Use `member_query_exemptions` to pin individual users.
-- A rule built in the console's advanced rule builder (nested and/or groups, list values) can't be expressed here. The same goes for older console-built groups whose rule uses the legacy `field:$op:value` string form. Reading such a group fails with an error; manage that rule in the console.
+- `member_query` is only managed when it is set. Omitting it leaves the group's rule as it is, so a group made dynamic in the console keeps its rule; removing the block from a config does not delete the rule. Setting `membership_method = "STATIC"` is what drops a rule.
+- Turning a group dynamic requires a `member_query` block. A group that is already dynamic can be managed without one (for example, to rename it), and its rule is left alone.
+- A rule built in the console's advanced rule builder (nested and/or groups, list values) can't be expressed here. The same goes for older console-built groups whose rule uses the legacy `field:$op:value` string form. Such a group reads with an empty `member_query` and its rule is left alone; setting `member_query` replaces it.
+- Removing `membership_method` from a config doesn't make the group static; set it to `STATIC`.
 - JumpCloud applies rule changes within seconds, but it can take up to 24 hours, so `members` may lag behind a change.
 - Switching a dynamic group to `STATIC` keeps its current members and drops the rule.
 
