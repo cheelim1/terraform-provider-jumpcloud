@@ -38,7 +38,7 @@ func TestOrganizationRawHelpersOmitOrgHeader(t *testing.T) {
 
 	_, err := OrganizationGetRaw(rawFor(server.URL, headers), "org-123")
 	require.NoError(t, err)
-	_, err = OrganizationUpdateRaw(rawFor(server.URL, headers), "org-123",map[string]interface{}{"settings": map[string]interface{}{}})
+	_, err = OrganizationUpdateRaw(rawFor(server.URL, headers), "org-123", map[string]interface{}{"settings": map[string]interface{}{}})
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"GET /organizations/org-123", "PUT /organizations/org-123"}, seen)
