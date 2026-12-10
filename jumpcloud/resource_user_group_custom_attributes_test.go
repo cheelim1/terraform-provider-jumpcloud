@@ -27,10 +27,17 @@ func userGroupTestServer(t *testing.T, group map[string]interface{}, got *map[st
 		case (r.Method == http.MethodPatch && r.URL.Path == "/usergroups/g1") ||
 			(r.Method == http.MethodPost && r.URL.Path == "/usergroups"):
 			require.NoError(t, json.NewDecoder(r.Body).Decode(got))
-			group = map[string]interface{}{}
-			for k, v := range *got {
-				group[k] = v
+			if rejectMissingQueryDSL(w, r, *got) {
+				return
 			}
+			// As live: PATCH without a name is refused.
+			if name, _ := (*got)["name"].(string); name == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"message":"missing required property: name"}`))
+				return
+			}
+			group = deepCopyJSON(*got)
+			upperCaseGroupOperations(group)
 			group["id"] = "g1"
 			_ = json.NewEncoder(w).Encode(group)
 		default:

@@ -151,3 +151,229 @@ func applyCustomAttributes(attrs, oldCustom, newCustom map[string]interface{}) {
 		}
 	}
 }
+
+const (
+	membershipMethodStatic        = "STATIC"
+	membershipMethodDynamicAuto   = "DYNAMIC_AUTOMATED"
+	membershipMethodDynamicReview = "DYNAMIC_REVIEW_REQUIRED"
+	memberQueryMatchAll           = "all"
+	memberQueryMatchAny           = "any"
+	userGroupQueryDSLHeader       = "x-query-dsl"
+	userGroupQueryDSLVersion      = "v2"
+	memberQueryExemptionTypeUser  = "user"
+	memberQueryGroupOperationOr   = "or"
+)
+
+// memberQueryOperators are the leaf operators JumpCloud documents for dynamic
+// group rules. "and"/"or" are left out: the `match` argument expresses them.
+var memberQueryOperators = []string{
+	"equals", "not_equals", "equals_case_sensitive",
+	"contains", "not_contains",
+	"starts_with", "ends_with", "not_starts_with", "not_ends_with",
+	"is_empty", "is_null",
+	"greater_than", "less_than", "greater_than_or_equals", "less_than_or_equals",
+}
+
+func isDynamicMembershipMethod(m string) bool {
+	return m == membershipMethodDynamicAuto || m == membershipMethodDynamicReview
+}
+
+// userGroupHeaders returns a copy of the default headers asking JumpCloud for
+// the v2 query DSL, whose rules use "operation" and nested and/or groups.
+// Writes need it: without it the API validates memberQuery against the v1
+// schema and rejects a v2 rule with "memberQuery.queryType is required".
+// Reads return the same object either way.
+func userGroupHeaders(base map[string]string) map[string]string {
+	h := make(map[string]string, len(base)+1)
+	for k, v := range base {
+		h[k] = v
+	}
+	h[userGroupQueryDSLHeader] = userGroupQueryDSLVersion
+	return h
+}
+
+// userGroupWriteHeaders returns the headers for a group write. The v2 query
+// DSL header is added only when the body carries a rule in the v2 shape. Any
+// other write -- a static group, or a group whose rule is in the legacy v1 form
+// -- goes out exactly as before dynamic membership was supported, so the v1 rule
+// isn't validated against the v2 schema.
+func userGroupWriteHeaders(base map[string]string, body map[string]interface{}) map[string]string {
+	if !isV2MemberQuery(body["memberQuery"]) {
+		return base
+	}
+	lowerCaseGroupOperations(body["memberQuery"].(map[string]interface{})["filters"].([]interface{}))
+	return userGroupHeaders(base)
+}
+
+// isV2MemberQuery reports whether q is a rule in the v2 shape: no v1
+// queryType, and at least one filter, every one of them an object.
+func isV2MemberQuery(q interface{}) bool {
+	m, ok := q.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	if _, v1 := m["queryType"]; v1 {
+		return false
+	}
+	filters, _ := m["filters"].([]interface{})
+	if len(filters) == 0 {
+		return false
+	}
+	for _, f := range filters {
+		if _, ok := f.(map[string]interface{}); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// lowerCaseGroupOperations rewrites and/or group operations in lower case.
+// JumpCloud stores them upper-cased ("OR"), but only the lower-case form has
+// been seen accepted on a write, and a rule read back is re-sent on every
+// update.
+func lowerCaseGroupOperations(filters []interface{}) {
+	for _, f := range filters {
+		fm, ok := f.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		inner, nested := fm["filters"].([]interface{})
+		if !nested {
+			continue
+		}
+		if op, ok := fm["operation"].(string); ok {
+			fm["operation"] = strings.ToLower(op)
+		}
+		lowerCaseGroupOperations(inner)
+	}
+}
+
+// expandMemberQuery builds the API's memberQuery from the member_query block.
+func expandMemberQuery(raw []interface{}) map[string]interface{} {
+	if len(raw) == 0 || raw[0] == nil {
+		return nil
+	}
+	block := raw[0].(map[string]interface{})
+
+	leaves := []interface{}{}
+	for _, f := range block["filter"].([]interface{}) {
+		fm := f.(map[string]interface{})
+		leaves = append(leaves, map[string]interface{}{
+			"field":     fm["field"].(string),
+			"operation": fm["operation"].(string),
+			"value":     fm["value"].(string),
+		})
+	}
+
+	filters := leaves
+	if block["match"].(string) == memberQueryMatchAny {
+		filters = []interface{}{map[string]interface{}{
+			"operation": memberQueryGroupOperationOr,
+			"filters":   leaves,
+		}}
+	}
+	return map[string]interface{}{"filters": filters}
+}
+
+// flattenMemberQuery is the inverse of expandMemberQuery. It accepts both the
+// v2 ("operation") and v1 ("operator") leaf spellings. A rule built in the
+// console's advanced builder can be shaped in ways the block can't express;
+// that is an error rather than a silent misread; Read logs it and leaves
+// member_query empty.
+func flattenMemberQuery(query map[string]interface{}) ([]interface{}, error) {
+	if query == nil {
+		return nil, nil
+	}
+	filters, _ := query["filters"].([]interface{})
+	if len(filters) == 0 {
+		return nil, nil
+	}
+
+	// Groups created in the console long ago hold "field:$op:value" strings.
+	// The v2 header doesn't convert them on read, and their field names have no
+	// "user." prefix, so they can't be mapped onto a filter block reliably.
+	for _, f := range filters {
+		if _, isString := f.(string); isString {
+			return nil, errLegacyMemberQuery
+		}
+	}
+
+	// JumpCloud stores the group operation upper-cased ("OR") whatever case it
+	// was written in.
+	match := memberQueryMatchAll
+	if len(filters) == 1 {
+		if group, ok := filters[0].(map[string]interface{}); ok && isOrOperation(group["operation"]) {
+			inner, _ := group["filters"].([]interface{})
+			filters, match = inner, memberQueryMatchAny
+		}
+	}
+
+	out := make([]interface{}, 0, len(filters))
+	for _, f := range filters {
+		fm, ok := f.(map[string]interface{})
+		if !ok {
+			return nil, errUnsupportedMemberQuery
+		}
+		if _, nested := fm["filters"]; nested {
+			return nil, errUnsupportedMemberQuery
+		}
+		op, _ := fm["operation"].(string)
+		if op == "" {
+			op, _ = fm["operator"].(string)
+		}
+		field, _ := fm["field"].(string)
+		value, isString := fm["value"].(string)
+		if field == "" || op == "" || !isString {
+			return nil, errUnsupportedMemberQuery
+		}
+		out = append(out, map[string]interface{}{
+			"field":     field,
+			"operation": op,
+			"value":     value,
+		})
+	}
+
+	return []interface{}{map[string]interface{}{
+		"match":  match,
+		"filter": out,
+	}}, nil
+}
+
+func isOrOperation(op interface{}) bool {
+	s, _ := op.(string)
+	return strings.EqualFold(s, memberQueryGroupOperationOr)
+}
+
+var errLegacyMemberQuery = fmt.Errorf("the group's membership rule uses the legacy " +
+	"string form (\"field:$op:value\") that member_query can't represent; " +
+	"manage this rule in the JumpCloud console, or set member_query to replace it")
+
+var errUnsupportedMemberQuery = fmt.Errorf("the group's membership rule uses a shape " +
+	"that member_query can't represent (nested and/or groups, list or non-string values); " +
+	"manage this rule in the JumpCloud console, or set member_query to replace it")
+
+func expandExemptions(ids []interface{}) []interface{} {
+	out := make([]interface{}, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, map[string]interface{}{
+			"id":   id.(string),
+			"type": memberQueryExemptionTypeUser,
+		})
+	}
+	return out
+}
+
+func flattenExemptions(raw interface{}) []interface{} {
+	items, _ := raw.([]interface{})
+	out := []interface{}{}
+	for _, item := range items {
+		m, ok := item.(map[string]interface{})
+		if !ok || m["type"] != memberQueryExemptionTypeUser {
+			continue
+		}
+		if id, ok := m["id"].(string); ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
