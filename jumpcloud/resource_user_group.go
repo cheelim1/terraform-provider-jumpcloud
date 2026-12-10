@@ -25,6 +25,14 @@ func resourceUserGroup() *schema.Resource {
 				Type:     schema.TypeString,
 				Required: true,
 			},
+			"description": {
+				Type:     schema.TypeString,
+				Optional: true,
+				Computed: true,
+				Description: "A description of the group. Omit it to leave the group's " +
+					"existing description unchanged. It can't be cleared by setting it to an " +
+					"empty string.",
+			},
 			"attributes": {
 				Type:     schema.TypeMap,
 				Optional: true,
@@ -178,6 +186,9 @@ func resourceUserGroupCreate(d *schema.ResourceData, m interface{}) error {
 		"name":       d.Get("name").(string),
 		"attributes": attrs,
 	}
+	if v, ok := d.GetOk("description"); ok {
+		body["description"] = v.(string)
+	}
 	method := d.Get("membership_method").(string)
 	query := expandMemberQuery(d.Get("member_query").([]interface{}))
 	// Checked here as well as in CustomizeDiff, which can't check a method that
@@ -252,6 +263,9 @@ func resourceUserGroupRead(d *schema.ResourceData, m interface{}) error {
 		d.SetId(group.ID)
 	}
 	if err := d.Set("name", group.Name); err != nil {
+		return err
+	}
+	if err := d.Set("description", stringField(group.Raw, "description")); err != nil {
 		return err
 	}
 	if err := d.Set("attributes", flattenAttributes(&group.Attributes)); err != nil {
@@ -338,7 +352,7 @@ func resourceUserGroupUpdate(d *schema.ResourceData, m interface{}) error {
 	client := jcapiv2.NewAPIClient(config)
 
 	// JumpCloud's PATCH /usergroups/{id} behaves like a PUT: confirmed live, it
-	// clears any top-level field (e.g. description) or attributes key (e.g. a
+	// clears any top-level field (e.g. email) or attributes key (e.g. a
 	// custom attribute) the request omits. So start from the group's full
 	// current state and change only the fields this resource manages.
 	body, err := jcGetRaw(config.BasePath, config.DefaultHeader, "/usergroups/"+d.Id())
@@ -350,6 +364,9 @@ func resourceUserGroupUpdate(d *schema.ResourceData, m interface{}) error {
 	}
 
 	body["name"] = d.Get("name").(string)
+	if d.HasChange("description") {
+		body["description"] = d.Get("description").(string)
+	}
 
 	attrs, ok := body["attributes"].(map[string]interface{})
 	if !ok {

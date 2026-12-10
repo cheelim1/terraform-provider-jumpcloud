@@ -21,6 +21,7 @@ func TestAccDataSourceJumpCloudUserGroup_basic(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("data.jumpcloud_user_group.test_group", "id"),
 					resource.TestCheckResourceAttr("data.jumpcloud_user_group.test_group", "group_name", rName),
+					resource.TestCheckResourceAttr("data.jumpcloud_user_group.test_group", "description", "data source test group"),
 					resource.TestCheckResourceAttr("data.jumpcloud_user_group.test_group", "members.#", "2"),
 					resource.TestCheckResourceAttr("data.jumpcloud_user_group.test_group", "members.0", fmt.Sprintf("%s1@testorg.com", rName)),
 					resource.TestCheckResourceAttr("data.jumpcloud_user_group.test_group", "members.1", fmt.Sprintf("%s3@testorg.com", rName)),
@@ -56,6 +57,7 @@ resource "jumpcloud_user" "test_user3" {
 
 resource "jumpcloud_user_group" "test_group" {
   name = "%[1]s"
+  description = "data source test group"
 
   members = [
     jumpcloud_user.test_user1.email,

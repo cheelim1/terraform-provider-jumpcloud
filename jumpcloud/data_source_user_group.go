@@ -20,6 +20,11 @@ func dataSourceJumpCloudUserGroup() *schema.Resource {
 				Type:     schema.TypeString,
 				Computed: true,
 			},
+			"description": {
+				Type:        schema.TypeString,
+				Computed:    true,
+				Description: "The description of the group.",
+			},
 			"members": {
 				Type:        schema.TypeList,
 				Computed:    true,
@@ -55,6 +60,18 @@ func dataSourceJumpCloudUserGroupRead(d *schema.ResourceData, m interface{}) err
 		for _, group := range groups {
 			if group.Name == groupName {
 				d.SetId(group.Id)
+
+				// jcapi-go's list model has no description, so read the raw group.
+				full, found, err := userGroupReadHelper(config, group.Id)
+				if err != nil {
+					return err
+				}
+				if !found {
+					return fmt.Errorf("user group %s disappeared while being read", groupName)
+				}
+				if err := d.Set("description", stringField(full.Raw, "description")); err != nil {
+					return err
+				}
 
 				memberIDs, err := getUserGroupMemberIDs(client, d.Id())
 				if err != nil {
