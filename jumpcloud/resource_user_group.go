@@ -367,6 +367,13 @@ func resourceUserGroupUpdate(d *schema.ResourceData, m interface{}) error {
 	method := d.Get("membership_method").(string)
 	dynamic := isDynamicMembershipMethod(method)
 	query := expandMemberQuery(d.Get("member_query").([]interface{}))
+	leavingDynamic := method == membershipMethodStatic && d.HasChange("membership_method")
+	if leavingDynamic {
+		// member_query is Computed, so the rule last read can still be here
+		// although the config doesn't set it (a config setting a different rule
+		// on a STATIC group was refused at plan time). The switch drops the rule.
+		query = nil
+	}
 	oldMethod, _ := d.GetChange("membership_method")
 	if err := checkMembershipConfig(method, query != nil, !isDynamicMembershipMethod(oldMethod.(string))); err != nil {
 		return err
@@ -375,7 +382,7 @@ func resourceUserGroupUpdate(d *schema.ResourceData, m interface{}) error {
 		body["membershipMethod"] = method
 	}
 	switch {
-	case method == membershipMethodStatic && d.HasChange("membership_method"):
+	case leavingDynamic:
 		// Leaving dynamic membership: drop the rule rather than leave it behind.
 		delete(body, "memberQuery")
 	case d.HasChange("member_query") && query != nil:
