@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"time"
 
 	jcapiv1 "github.com/TheJumpCloud/jcapi-go/v1"
 	jcapiv2 "github.com/TheJumpCloud/jcapi-go/v2"
@@ -201,6 +202,30 @@ func TestServiceAccountBadCredentialsFailAtConfigure(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), testClientID)
 	assert.NotContains(t, err.Error(), testClientSecret, "the secret must never appear in an error")
+}
+
+// A token endpoint that accepts the connection but never answers must not hang
+// configure, which runs while Terraform holds its state lock.
+func TestServiceAccountTokenRequestTimesOutOnStalledServer(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	orig := tokenRequestTimeout
+	tokenRequestTimeout = 100 * time.Millisecond
+	defer func() { tokenRequestTimeout = orig }()
+
+	start := time.Now()
+	_, err := (&Config{ClientID: testClientID, ClientSecret: testClientSecret, TokenURL: server.URL}).Client()
+
+	require.Error(t, err, "a stalled token request must fail rather than hang")
+	assert.Less(t, time.Since(start), 5*time.Second)
 }
 
 func TestAPIKeyModeIsUnchanged(t *testing.T) {
