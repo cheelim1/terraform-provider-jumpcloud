@@ -65,7 +65,7 @@ func (a *authCheck) verify(t *testing.T) {
 // (resolved values, validate, Client), except that the token endpoint and the
 // API base path point at fakes.
 func providerWithTokenURL(tokenURL, apiURL string) map[string]terraform.ResourceProvider {
-	p := Provider().(*schema.Provider)
+	p := Provider()
 	p.ConfigureFunc = func(d *schema.ResourceData) (interface{}, error) {
 		c := Config{
 			APIKey:       d.Get("api_key").(string),
