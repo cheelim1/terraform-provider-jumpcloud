@@ -76,13 +76,12 @@ func resourceMfaEnrollmentPolicy() *schema.Resource {
 }
 
 func mfaEnrollmentPolicyWrite(config *jcapiv2.Configuration, d *schema.ResourceData) error {
-	headers := config.DefaultHeader
 	body := map[string]interface{}{
 		"requirePrimaryFactor": d.Get("require_primary_factor").(bool),
 		"gracePeriodDays":      d.Get("grace_period_days").(int),
 		"requireBackupFactor":  d.Get("require_backup_factor").(bool),
 	}
-	_, err := jcWriteRaw(http.MethodPut, config.BasePath, headers, "/mfa/enrollmentPolicy", body)
+	_, err := jcWriteRaw(http.MethodPut, rawClientV2(config), "/mfa/enrollmentPolicy", body)
 	return err
 }
 
@@ -97,9 +96,7 @@ func resourceMfaEnrollmentPolicyCreateUpdate(d *schema.ResourceData, meta interf
 
 func resourceMfaEnrollmentPolicyRead(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
-
-	raw, err := jcGetRaw(config.BasePath, headers, "/mfa/enrollmentPolicy")
+	raw, err := jcGetRaw(rawClientV2(config), "/mfa/enrollmentPolicy")
 	if err != nil {
 		return err
 	}
@@ -121,14 +118,12 @@ func resourceMfaEnrollmentPolicyRead(d *schema.ResourceData, meta interface{}) e
 
 func resourceMfaEnrollmentPolicyDelete(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
-
 	body := map[string]interface{}{
 		"requirePrimaryFactor": false,
 		"gracePeriodDays":      0,
 		"requireBackupFactor":  false,
 	}
-	if _, err := jcWriteRaw(http.MethodPut, config.BasePath, headers, "/mfa/enrollmentPolicy", body); err != nil {
+	if _, err := jcWriteRaw(http.MethodPut, rawClientV2(config), "/mfa/enrollmentPolicy", body); err != nil {
 		return err
 	}
 	d.SetId("")

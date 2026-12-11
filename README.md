@@ -26,8 +26,10 @@ make build
 
 If you're building the provider, follow the instructions to [install it as a plugin.](https://www.terraform.io/docs/plugins/basics.html#installing-a-plugin) After placing it into your plugins directory,  run `terraform init` to initialize it.
 
-The Jumpcloud API key needs to be set before using the provider. It can either be retrieved via the API or through the UI : When selecting a resource, the ID is part of URL.
-Export `JUMPCLOUD_API_KEY` to set it.
+Credentials need to be set before using the provider. Use either an admin API key or a service account, not both.
+
+- **API key:** export `JUMPCLOUD_API_KEY`. It can be retrieved via the API or through the UI : When selecting a resource, the ID is part of URL.
+- **Service account** (OAuth 2.0): export `JUMPCLOUD_CLIENT_ID` and `JUMPCLOUD_CLIENT_SECRET`. See the [JumpCloud docs](https://jumpcloud.com/support/service-account-for-apis) for creating one.
 
 The Jumpcloud "Organization ID" is optional as only needed for multi-tenant-setups.
 Export `JUMPCLOUD_ORG_ID` to set it.

@@ -90,7 +90,7 @@ func resourceDefaultAccessPolicy() *schema.Resource {
 }
 
 func defaultAccessPolicyWrite(config *jcapiv2.Configuration, resourceType string, d *schema.ResourceData) error {
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 	body := map[string]interface{}{
 		"effect": map[string]interface{}{
 			"action": d.Get("effect_action").(string),
@@ -104,7 +104,7 @@ func defaultAccessPolicyWrite(config *jcapiv2.Configuration, resourceType string
 			},
 		},
 	}
-	_, err := jcWriteRaw(http.MethodPut, config.BasePath, headers, "/authn/policy/fallback/"+resourceType, body)
+	_, err := jcWriteRaw(http.MethodPut, rc, "/authn/policy/fallback/"+resourceType, body)
 	return err
 }
 
@@ -121,9 +121,9 @@ func resourceDefaultAccessPolicyCreateUpdate(d *schema.ResourceData, meta interf
 
 func resourceDefaultAccessPolicyRead(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
-	raw, err := jcGetRaw(config.BasePath, headers, "/authn/policy/fallback/"+d.Id())
+	raw, err := jcGetRaw(rc, "/authn/policy/fallback/"+d.Id())
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			d.SetId("")
@@ -170,8 +170,7 @@ func resourceDefaultAccessPolicyDelete(d *schema.ResourceData, meta interface{})
 			},
 		},
 	}
-	headers := config.DefaultHeader
-	if _, err := jcWriteRaw(http.MethodPut, config.BasePath, headers, "/authn/policy/fallback/"+resourceType, body); err != nil && !errors.Is(err, ErrNotFound) {
+	if _, err := jcWriteRaw(http.MethodPut, rawClientV2(config), "/authn/policy/fallback/"+resourceType, body); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
 	d.SetId("")

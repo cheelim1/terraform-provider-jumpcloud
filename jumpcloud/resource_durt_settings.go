@@ -48,12 +48,12 @@ func resourceDurtSettings() *schema.Resource {
 // untouched instead of written, since that write can only be rejected and
 // would otherwise block destroy.
 func durtSettingsWrite(config *jcapiv2.Configuration, enabled, skipIfReadOnly bool) error {
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
 	// readOnly is server-controlled, never user-set -- preserve whatever the
 	// API reports rather than guessing a value for it. If the GET fails, abort
 	// instead of writing a guessed readOnly back.
-	current, err := jcGetRaw(config.BasePath, headers, "/durt/settings")
+	current, err := jcGetRaw(rc, "/durt/settings")
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func durtSettingsWrite(config *jcapiv2.Configuration, enabled, skipIfReadOnly bo
 		"enabled":  enabled,
 		"readOnly": readOnly,
 	}
-	_, err = jcWriteRaw(http.MethodPut, config.BasePath, headers, "/durt/settings", body)
+	_, err = jcWriteRaw(http.MethodPut, rc, "/durt/settings", body)
 	return err
 }
 
@@ -81,9 +81,9 @@ func resourceDurtSettingsCreateUpdate(d *schema.ResourceData, meta interface{}) 
 
 func resourceDurtSettingsRead(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
-	raw, err := jcGetRaw(config.BasePath, headers, "/durt/settings")
+	raw, err := jcGetRaw(rc, "/durt/settings")
 	if err != nil {
 		return err
 	}

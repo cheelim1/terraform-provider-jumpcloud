@@ -69,7 +69,7 @@ func resolveWebauthnConfigId(config *jcapiv2.Configuration, d *schema.ResourceDa
 
 func resourceWebauthnSettingsCreateUpdate(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
 	configId, err := resolveWebauthnConfigId(config, d)
 	if err != nil {
@@ -79,7 +79,7 @@ func resourceWebauthnSettingsCreateUpdate(d *schema.ResourceData, meta interface
 	body := map[string]interface{}{
 		"allowSelfRegistration": d.Get("allow_self_registration").(bool),
 	}
-	if _, err := jcWriteRaw(http.MethodPut, config.BasePath, headers, "/webauthn/configs/"+configId, body); err != nil {
+	if _, err := jcWriteRaw(http.MethodPut, rc, "/webauthn/configs/"+configId, body); err != nil {
 		return err
 	}
 
@@ -89,9 +89,9 @@ func resourceWebauthnSettingsCreateUpdate(d *schema.ResourceData, meta interface
 
 func resourceWebauthnSettingsRead(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
-	raw, err := jcGetRaw(config.BasePath, headers, "/webauthn/configs/"+d.Id())
+	raw, err := jcGetRaw(rc, "/webauthn/configs/"+d.Id())
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			d.SetId("")
@@ -110,10 +110,10 @@ func resourceWebauthnSettingsRead(d *schema.ResourceData, meta interface{}) erro
 
 func resourceWebauthnSettingsDelete(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
 	body := map[string]interface{}{"allowSelfRegistration": false}
-	if _, err := jcWriteRaw(http.MethodPut, config.BasePath, headers, "/webauthn/configs/"+d.Id(), body); err != nil && !errors.Is(err, ErrNotFound) {
+	if _, err := jcWriteRaw(http.MethodPut, rc, "/webauthn/configs/"+d.Id(), body); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
 	d.SetId("")

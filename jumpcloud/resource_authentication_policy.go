@@ -150,14 +150,14 @@ func resourceAuthenticationPolicy() *schema.Resource {
 
 func resourceAuthenticationPolicyCreate(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
 	body, err := buildAuthPolicyRequestBody(nil, d)
 	if err != nil {
 		return err
 	}
 
-	result, err := AuthPolicyCreateRaw(config.BasePath, headers, body)
+	result, err := AuthPolicyCreateRaw(rc, body)
 	if err != nil {
 		return err
 	}
@@ -175,9 +175,9 @@ func resourceAuthenticationPolicyCreate(d *schema.ResourceData, meta interface{}
 
 func resourceAuthenticationPolicyRead(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
-	raw, err := AuthPolicyGetRaw(config.BasePath, headers, d.Id())
+	raw, err := AuthPolicyGetRaw(rc, d.Id())
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			d.SetId("")
@@ -248,9 +248,9 @@ func typesFromObjects(raw interface{}) []string {
 
 func resourceAuthenticationPolicyUpdate(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
-	current, err := AuthPolicyGetRaw(config.BasePath, headers, d.Id())
+	current, err := AuthPolicyGetRaw(rc, d.Id())
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,7 @@ func resourceAuthenticationPolicyUpdate(d *schema.ResourceData, meta interface{}
 	if err != nil {
 		return err
 	}
-	if _, err := AuthPolicyUpdateRaw(config.BasePath, headers, d.Id(), body); err != nil {
+	if _, err := AuthPolicyUpdateRaw(rc, d.Id(), body); err != nil {
 		return err
 	}
 	return resourceAuthenticationPolicyRead(d, meta)
@@ -266,9 +266,9 @@ func resourceAuthenticationPolicyUpdate(d *schema.ResourceData, meta interface{}
 
 func resourceAuthenticationPolicyDelete(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(*jcapiv2.Configuration)
-	headers := config.DefaultHeader
+	rc := rawClientV2(config)
 
-	if err := AuthPolicyDeleteRaw(config.BasePath, headers, d.Id()); err != nil {
+	if err := AuthPolicyDeleteRaw(rc, d.Id()); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			d.SetId("")
 			return nil

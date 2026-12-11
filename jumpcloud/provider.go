@@ -12,9 +12,31 @@ func Provider() *schema.Provider {
 		Schema: map[string]*schema.Schema{
 			"api_key": {
 				Type:        schema.TypeString,
-				Required:    true,
+				Optional:    true,
+				Sensitive:   true,
 				DefaultFunc: schema.EnvDefaultFunc("JUMPCLOUD_API_KEY", nil),
 				Description: descriptions["api_key"],
+				// These only see values written in the configuration, so
+				// terraform validate catches a bad combination there. Credentials
+				// from environment variables are checked in providerConfigure.
+				ConflictsWith: []string{"client_id", "client_secret"},
+			},
+			"client_id": {
+				Type:          schema.TypeString,
+				Optional:      true,
+				DefaultFunc:   schema.EnvDefaultFunc("JUMPCLOUD_CLIENT_ID", nil),
+				Description:   descriptions["client_id"],
+				ConflictsWith: []string{"api_key"},
+				RequiredWith:  []string{"client_secret"},
+			},
+			"client_secret": {
+				Type:          schema.TypeString,
+				Optional:      true,
+				Sensitive:     true,
+				DefaultFunc:   schema.EnvDefaultFunc("JUMPCLOUD_CLIENT_SECRET", nil),
+				Description:   descriptions["client_secret"],
+				ConflictsWith: []string{"api_key"},
+				RequiredWith:  []string{"client_id"},
 			},
 			"org_id": {
 				Type:        schema.TypeString,
@@ -112,15 +134,27 @@ var descriptions map[string]string
 
 func init() {
 	descriptions = map[string]string{
-		"api_key": "The x-api-key header used to connect to JumpCloud.",
-		"org_id":  "The x-org-id header used to connect to JumpCloud.",
+		"api_key": "The admin API key (x-api-key header) used to connect to JumpCloud. " +
+			"Can be passed via the `JUMPCLOUD_API_KEY` environment variable. " +
+			"Set either `api_key` or `client_id` and `client_secret`, not both.",
+		"client_id": "The client ID of a JumpCloud service account (OAuth 2.0). " +
+			"Can be passed via the `JUMPCLOUD_CLIENT_ID` environment variable. Requires `client_secret`.",
+		"client_secret": "The client secret of a JumpCloud service account (OAuth 2.0). " +
+			"Can be passed via the `JUMPCLOUD_CLIENT_SECRET` environment variable. Requires `client_id`.",
+		"org_id": "The Jumpcloud Organization ID (x-org-id header) used to connect to JumpCloud. " +
+			"Can be passed via the `JUMPCLOUD_ORG_ID` environment variable.",
 	}
 }
 
 func providerConfigure(d *schema.ResourceData) (interface{}, error) {
 	config := Config{
-		APIKey: d.Get("api_key").(string),
-		OrgID:  d.Get("org_id").(string),
+		APIKey:       d.Get("api_key").(string),
+		ClientID:     d.Get("client_id").(string),
+		ClientSecret: d.Get("client_secret").(string),
+		OrgID:        d.Get("org_id").(string),
+	}
+	if err := config.validate(); err != nil {
+		return nil, err
 	}
 
 	return config.Client()
