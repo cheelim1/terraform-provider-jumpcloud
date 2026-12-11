@@ -67,11 +67,13 @@ func TestAccUserFull(t *testing.T) {
 	})
 }
 
-// testAccPreCheck validates the necessary test API keys exist
-// in the testing environment
+// testAccPreCheck validates the necessary test credentials exist
+// in the testing environment: an API key, or a service account's client ID and secret.
 func testAccPreCheck(t *testing.T) {
-	if v := os.Getenv("JUMPCLOUD_API_KEY"); v == "" {
-		t.Fatal("JUMPCLOUD_API_KEY= must be set for the acceptance tests")
+	hasKey := os.Getenv("JUMPCLOUD_API_KEY") != ""
+	hasServiceAccount := os.Getenv("JUMPCLOUD_CLIENT_ID") != "" && os.Getenv("JUMPCLOUD_CLIENT_SECRET") != ""
+	if !hasKey && !hasServiceAccount {
+		t.Fatal("JUMPCLOUD_API_KEY= or JUMPCLOUD_CLIENT_ID= and JUMPCLOUD_CLIENT_SECRET= must be set for the acceptance tests")
 	}
 }
 

@@ -29,7 +29,7 @@ func TestApplicationGetRawSendsConfiguredHeaders(t *testing.T) {
 	defer server.Close()
 
 	headers := map[string]string{"x-api-key": "test-key", "x-org-id": "org-123"}
-	result, err := ApplicationGetRaw(server.URL, headers, "app1")
+	result, err := ApplicationGetRaw(rawFor(server.URL, headers), "app1")
 	if err != nil {
 		t.Fatalf("ApplicationGetRaw: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestApplicationRawRequestOmitsUnsetHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 
-	if _, err := ApplicationGetRaw(server.URL, map[string]string{"x-api-key": "test-key", "x-org-id": ""}, "app1"); err != nil {
+	if _, err := ApplicationGetRaw(rawFor(server.URL, map[string]string{"x-api-key": "test-key", "x-org-id": ""}), "app1"); err != nil {
 		t.Fatalf("ApplicationGetRaw: %v", err)
 	}
 }
@@ -87,9 +87,9 @@ func TestJcRawHelpersSendOrgHeader(t *testing.T) {
 	defer server.Close()
 
 	headers := map[string]string{"x-api-key": "test-key", "x-org-id": "org-123"}
-	_, err := jcGetRaw(server.URL, headers, "/widgets/abc")
+	_, err := jcGetRaw(rawFor(server.URL, headers), "/widgets/abc")
 	require.NoError(t, err)
-	_, err = jcWriteRaw(http.MethodPut, server.URL, headers, "/widgets/abc", map[string]interface{}{"enabled": true})
+	_, err = jcWriteRaw(http.MethodPut, rawFor(server.URL, headers), "/widgets/abc", map[string]interface{}{"enabled": true})
 	require.NoError(t, err)
 }
 
@@ -102,7 +102,7 @@ func TestJcRawHelpersOmitUnsetOrgHeader(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := jcGetRaw(server.URL, map[string]string{"x-api-key": "test-key", "x-org-id": ""}, "/widgets/abc")
+	_, err := jcGetRaw(rawFor(server.URL, map[string]string{"x-api-key": "test-key", "x-org-id": ""}), "/widgets/abc")
 	require.NoError(t, err)
 }
 
@@ -124,9 +124,9 @@ func TestJcRawHelpersTimeOutOnStalledServer(t *testing.T) {
 	defer func() { rawRequestTimeout = orig }()
 
 	start := time.Now()
-	_, err := jcGetRaw(server.URL, testHeaders, "/widgets/abc")
+	_, err := jcGetRaw(rawFor(server.URL, testHeaders), "/widgets/abc")
 	require.Error(t, err, "a stalled GET must fail rather than hang")
-	_, err = jcWriteRaw(http.MethodPut, server.URL, testHeaders, "/widgets/abc", map[string]interface{}{"enabled": true})
+	_, err = jcWriteRaw(http.MethodPut, rawFor(server.URL, testHeaders), "/widgets/abc", map[string]interface{}{"enabled": true})
 	require.Error(t, err, "a stalled write must fail rather than hang")
 	assert.Less(t, time.Since(start), 5*time.Second)
 }
@@ -140,7 +140,7 @@ func TestJcGetRaw(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := jcGetRaw(server.URL, testHeaders, "/widgets/abc")
+	result, err := jcGetRaw(rawFor(server.URL, testHeaders), "/widgets/abc")
 	require.NoError(t, err)
 	assert.Equal(t, "abc", result["id"])
 	assert.Equal(t, true, result["enabled"])
@@ -152,7 +152,7 @@ func TestJcGetRawNotFound(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := jcGetRaw(server.URL, testHeaders, "/widgets/missing")
+	_, err := jcGetRaw(rawFor(server.URL, testHeaders), "/widgets/missing")
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrNotFound))
 }
@@ -164,7 +164,7 @@ func TestJcGetRawServerError(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := jcGetRaw(server.URL, testHeaders, "/widgets/abc")
+	_, err := jcGetRaw(rawFor(server.URL, testHeaders), "/widgets/abc")
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, ErrNotFound))
 	assert.Contains(t, err.Error(), "boom")
@@ -181,7 +181,7 @@ func TestJcListRawWrapsResults(t *testing.T) {
 	}))
 	defer server.Close()
 
-	results, err := jcListRaw(server.URL, testHeaders, "/organizations")
+	results, err := jcListRaw(rawFor(server.URL, testHeaders), "/organizations")
 	require.NoError(t, err)
 	require.Len(t, results, 2)
 	assert.Equal(t, "org1", results[0]["_id"])
@@ -200,7 +200,7 @@ func TestJcListArrayRawDecodesBareArray(t *testing.T) {
 	}))
 	defer server.Close()
 
-	results, err := jcListArrayRaw(server.URL, testHeaders, "/webauthn/configs")
+	results, err := jcListArrayRaw(rawFor(server.URL, testHeaders), "/webauthn/configs")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, "cfg1", results[0]["_id"])
@@ -213,7 +213,7 @@ func TestJcListArrayRawRejectsWrappedShape(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := jcListArrayRaw(server.URL, testHeaders, "/webauthn/configs")
+	_, err := jcListArrayRaw(rawFor(server.URL, testHeaders), "/webauthn/configs")
 	require.Error(t, err, "a {\"results\":[...]} body is not a bare array and must fail to decode")
 }
 
@@ -233,7 +233,7 @@ func TestJcWriteRawMethods(t *testing.T) {
 			}))
 			defer server.Close()
 
-			result, err := jcWriteRaw(method, server.URL, testHeaders, "/thing/1", map[string]interface{}{"enabled": true})
+			result, err := jcWriteRaw(method, rawFor(server.URL, testHeaders), "/thing/1", map[string]interface{}{"enabled": true})
 			require.NoError(t, err)
 			assert.Equal(t, method, gotMethod)
 			assert.Equal(t, true, gotBody["enabled"])
@@ -250,13 +250,13 @@ func TestJcWriteRawEmptyBodyIsSuccess(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := jcWriteRaw(http.MethodPut, server.URL, testHeaders, "/thing/1", map[string]interface{}{"enabled": true})
+	result, err := jcWriteRaw(http.MethodPut, rawFor(server.URL, testHeaders), "/thing/1", map[string]interface{}{"enabled": true})
 	require.NoError(t, err)
 	assert.Nil(t, result)
 }
 
 func TestJcWriteRawUnsupportedMethod(t *testing.T) {
-	_, err := jcWriteRaw(http.MethodGet, "http://example.invalid", testHeaders, "/thing/1", nil)
+	_, err := jcWriteRaw(http.MethodGet, rawFor("http://example.invalid", testHeaders), "/thing/1", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported method")
 }
@@ -276,7 +276,7 @@ func TestAuthPolicyUpdateRawUsesPatch(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := AuthPolicyUpdateRaw(server.URL, testHeaders, "policy1", map[string]interface{}{"name": "test"})
+	_, err := AuthPolicyUpdateRaw(rawFor(server.URL, testHeaders), "policy1", map[string]interface{}{"name": "test"})
 	require.NoError(t, err)
 	assert.Equal(t, http.MethodPatch, gotMethod)
 	assert.Equal(t, "/authn/policies/policy1", gotPath)
@@ -288,7 +288,7 @@ func TestAuthPolicyUpdateRawEmptyBodyIsSuccess(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := AuthPolicyUpdateRaw(server.URL, testHeaders, "policy1", map[string]interface{}{"name": "test"})
+	result, err := AuthPolicyUpdateRaw(rawFor(server.URL, testHeaders), "policy1", map[string]interface{}{"name": "test"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]interface{}{}, result)
 }

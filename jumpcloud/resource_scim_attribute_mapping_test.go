@@ -234,7 +234,7 @@ func TestScimAttributeMappingListRejectsMalformedResponses(t *testing.T) {
 			config, closeServer := fake.start()
 			defer closeServer()
 
-			_, err := idmsListTranslationRules(config.BasePath, config.DefaultHeader, testIdmsId)
+			_, err := idmsListTranslationRules(rawClientV2(config), testIdmsId)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 
@@ -261,7 +261,7 @@ func TestScimAttributeMappingListAcceptsAnEmptyListWithZeroCount(t *testing.T) {
 			config, closeServer := fake.start()
 			defer closeServer()
 
-			rules, err := idmsListTranslationRules(config.BasePath, config.DefaultHeader, testIdmsId)
+			rules, err := idmsListTranslationRules(rawClientV2(config), testIdmsId)
 			require.NoError(t, err)
 			assert.Empty(t, rules)
 		})

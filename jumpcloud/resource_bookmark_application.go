@@ -65,7 +65,7 @@ func resourceBookmarkApplicationCreate(d *schema.ResourceData, meta interface{})
 
 	body := buildBookmarkApplicationRequestBody(nil, d)
 
-	result, err := ApplicationCreateRaw(configv1.BasePath, configv1.DefaultHeader, body)
+	result, err := ApplicationCreateRaw(rawClientV1(configv1), body)
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func resourceBookmarkApplicationCreate(d *schema.ResourceData, meta interface{})
 func resourceBookmarkApplicationRead(d *schema.ResourceData, meta interface{}) error {
 	configv1 := convertV2toV1Config(meta.(*jcapiv2.Configuration))
 
-	raw, err := ApplicationGetRaw(configv1.BasePath, configv1.DefaultHeader, d.Id())
+	raw, err := ApplicationGetRaw(rawClientV1(configv1), d.Id())
 	if err != nil {
 		if errors.Is(err, ErrApplicationNotFound) {
 			log.Printf("[WARN] bookmark application %s not found, removing from state", d.Id())
@@ -140,13 +140,13 @@ func resourceBookmarkApplicationUpdate(d *schema.ResourceData, meta interface{})
 	// Read-modify-write, as for jumpcloud_application: start from the
 	// application's current server-side state so that fields this resource does
 	// not manage (logo, keywords, ...) are sent back unchanged.
-	current, err := ApplicationGetRaw(configv1.BasePath, configv1.DefaultHeader, d.Id())
+	current, err := ApplicationGetRaw(rawClientV1(configv1), d.Id())
 	if err != nil {
 		return err
 	}
 
 	body := buildBookmarkApplicationRequestBody(current, d)
-	if _, err := ApplicationUpdateRaw(configv1.BasePath, configv1.DefaultHeader, d.Id(), body); err != nil {
+	if _, err := ApplicationUpdateRaw(rawClientV1(configv1), d.Id(), body); err != nil {
 		return err
 	}
 	return resourceBookmarkApplicationRead(d, meta)
