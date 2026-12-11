@@ -16,9 +16,9 @@ func Provider() *schema.Provider {
 				Sensitive:   true,
 				DefaultFunc: schema.EnvDefaultFunc("JUMPCLOUD_API_KEY", nil),
 				Description: descriptions["api_key"],
-				// These only see values written in the configuration, so
-				// terraform validate catches a bad combination there. Credentials
-				// from environment variables are checked in providerConfigure.
+				// These make terraform validate reject a bad combination.
+				// providerConfigure repeats the check on the resolved values and
+				// also covers none being set.
 				ConflictsWith: []string{"client_id", "client_secret"},
 			},
 			"client_id": {

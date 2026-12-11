@@ -22,8 +22,8 @@ import (
 // has been deleted outside Terraform.
 var ErrApplicationNotFound = errors.New("application not found")
 
-// applicationRequestTimeout bounds every request made through
-// applicationRawRequest. The raw helpers take no cancellation context, so
+// applicationRequestTimeout bounds every request made by the raw application
+// helpers (via rawClient.request). The raw helpers take no cancellation context, so
 // without a timeout a server that accepts the connection but stalls would
 // leave refresh/apply waiting forever while Terraform holds its state lock.
 // A var so tests can shorten it.
@@ -102,8 +102,8 @@ func ApplicationUpdateRaw(rc rawClient, applicationId string, body map[string]in
 
 const metadataXmlTimeout = 30 * time.Second
 
-// rawRequestTimeout bounds every request made through jcRawRequest. The raw
-// helpers take no cancellation context, so without a timeout a server that
+// rawRequestTimeout bounds every request made by the jc*Raw helpers (via
+// rawClient.request). They take no cancellation context, so without a timeout a server that
 // accepts the connection but stalls would leave refresh/apply waiting forever
 // while Terraform holds its state lock. A var so tests can shorten it.
 var rawRequestTimeout = 30 * time.Second

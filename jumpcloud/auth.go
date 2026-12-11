@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
@@ -13,6 +14,12 @@ import (
 // defaultTokenURL is where a service account's client credentials are
 // exchanged for an access token. JumpCloud documents no regional variant.
 const defaultTokenURL = "https://admin-oauth.id.jumpcloud.com/oauth2/token"
+
+// tokenRequestTimeout bounds each token fetch. `clientcredentials` falls back
+// to http.DefaultClient, which has no timeout, so a stalled token endpoint
+// would otherwise hang configure -- or a refresh mid-apply -- while Terraform
+// holds its state lock. A var so tests can shorten it.
+var tokenRequestTimeout = 30 * time.Second
 
 // serviceAccountClient returns an HTTP client that authenticates as the
 // configured service account. The transport, not a header, carries the Bearer
@@ -34,7 +41,8 @@ func (c *Config) serviceAccountClient() (*http.Client, error) {
 		Scopes:       []string{"api"},
 		AuthStyle:    oauth2.AuthStyleInHeader,
 	}
-	source := creds.TokenSource(context.Background())
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Timeout: tokenRequestTimeout})
+	source := creds.TokenSource(ctx)
 	if _, err := source.Token(); err != nil {
 		return nil, fmt.Errorf("could not get an access token for service account %q: %w", c.ClientID, err)
 	}
@@ -43,9 +51,8 @@ func (c *Config) serviceAccountClient() (*http.Client, error) {
 }
 
 // validate checks that exactly one way of authenticating is configured. It
-// runs on the resolved values rather than as schema ExactlyOneOf, which this
-// SDK version evaluates against the raw config only and so would reject
-// credentials supplied through environment variables.
+// runs on the resolved values, so it covers credentials from either the
+// configuration or the environment, and the case of none being set at all.
 func (c *Config) validate() error {
 	hasKey := c.APIKey != ""
 	hasID := c.ClientID != ""
